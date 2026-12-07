@@ -438,9 +438,6 @@ public:
       if (delta[0] < epsilon) { break; }
     }
 
-#ifdef ENABLE_PROFILING
-    sygraph::Profiler::addVisitedEdges(G.getEdgeCount() * details.iterations);
-#endif
     return details;
   }
 
