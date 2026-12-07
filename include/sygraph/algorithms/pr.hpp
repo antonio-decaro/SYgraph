@@ -124,7 +124,7 @@ struct PRInstance {
 #endif
 
     auto e = queue.submit([&](sycl::handler& cgh) {
-      cgh.parallel_for<class PROutDegreeKernel>(sycl::range<1>(size), [=](sycl::id<1> idx) {
+      cgh.parallel_for(sycl::range<1>(size), [=](sycl::id<1> idx) {
         size_t v = idx[0];
 #ifdef PR_WEIGHTED
         // Weighted: out-degree = sum of out-edge weights, fallback to edge count
@@ -268,7 +268,7 @@ public:
     // refreshes it each iteration thereafter.
     {
       auto e = queue.submit([&](sycl::handler& cgh) {
-        cgh.parallel_for<class PRScaledRankInitKernel>(sycl::range<1>(N), [=](sycl::id<1> idx) {
+        cgh.parallel_for(sycl::range<1>(N), [=](sycl::id<1> idx) {
           size_t v = idx[0];
           scaled_rank[v] = damping * rank[v] * inv_out_deg[v];
         });
@@ -282,7 +282,7 @@ public:
       auto e = queue.submit([&](sycl::handler& cgh) {
         auto red = sycl::reduction(dsum, sycl::plus<float>(),
                                    sycl::property::reduction::initialize_to_identity{});
-        cgh.parallel_for<class PRInitialDanglingKernel>(
+        cgh.parallel_for(
             sycl::range<1>(N), red, [=](sycl::id<1> idx, auto& sum) {
               size_t v = idx[0];
               if (out_deg[v] == 0.0f) { sum += damping * rank[v]; }
@@ -414,7 +414,7 @@ public:
                                            sycl::property::reduction::initialize_to_identity{});
           auto red_dsum  = sycl::reduction(dsum, sycl::plus<float>(),
                                            sycl::property::reduction::initialize_to_identity{});
-          cgh.parallel_for<class PRUpdateAndDanglingKernel>(
+          cgh.parallel_for(
               sycl::range<1>(N), red_delta, red_dsum,
               [=](sycl::id<1> idx, auto& max_val, auto& sum_val) {
                 size_t v = idx[0];
