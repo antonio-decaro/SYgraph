@@ -80,8 +80,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Doxygen
-        run: sudo apt-get update && sudo apt-get install -y doxygen graphviz
+      # Doxygen itself is not installed: the build downloads the pinned release from
+      # cmake/DoxygenSetup.cmake, so CI renders the docs with the same version as local builds.
+      - name: Install Graphviz
+        run: sudo apt-get update && sudo apt-get install -y graphviz
 
       - name: Build documentation
         run: |
