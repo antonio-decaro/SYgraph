@@ -159,5 +159,9 @@ The following CMake cache variables are currently supported by the build.
 ## Contributing
 We welcome contributions! If you have improvements or bug fixes, please fork the repository and open a pull request against the `develop` branch. Ensure your changes are tested on multiple backends where possible.
 
+### Maintainers and Contributors
+- [MAINTAINERS.md](./MAINTAINERS.md) lists the code owners and maintainers of the project.
+- [CONTRIBUTORS.md](./CONTRIBUTORS.md) lists everyone who has contributed to SYgraph. Feel free to add yourself in your pull request.
+
 ## License
 This project is licensed under the Apache License 2.0. See the [LICENSE](./LICENSE) file for details.
