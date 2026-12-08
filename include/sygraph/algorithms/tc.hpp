@@ -100,9 +100,9 @@ public:
         } else {
           ++dst_it;
         }
-
-        if (local_triangles > 0) { sygraph::sync::atomicFetchAdd<uint32_t>(triangles + u, local_triangles); }
       }
+
+      if (local_triangles > 0) { sygraph::sync::atomicFetchAdd<uint32_t>(triangles + u, local_triangles); }
       return false;
     });
 
@@ -114,7 +114,9 @@ public:
 
   size_t getNumTriangles(vertex_t v) const {
     if (!_instance) { throw std::runtime_error("TC instance not initialized"); }
-    return _instance->triangles[v];
+    uint32_t count;
+    _g.getQueue().copy(_instance->triangles + v, &count, 1).wait();
+    return count;
   }
 
   size_t getNumTriangles() const {
@@ -128,7 +130,7 @@ public:
 
     queue
         .submit([&](sycl::handler& cgh) {
-          auto red = sycl::reduction(sum_buff, cgh, sycl::plus<uint32_t>());
+          auto red = sycl::reduction(sum_buff, cgh, sycl::plus<uint32_t>(), sycl::property::reduction::initialize_to_identity{});
           cgh.parallel_for(sycl::range{num_nodes}, red, [=](sycl::id<1> idx, auto& sum) { sum += triangles[idx]; });
         })
         .wait();

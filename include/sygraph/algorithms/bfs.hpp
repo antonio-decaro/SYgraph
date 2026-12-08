@@ -62,20 +62,25 @@ struct BFSInstance {
     size_t size = G.getVertexCount();
 
     // Initialize distances
-    distances = memory::detail::memoryAlloc<edge_t, memory::space::shared>(size, queue);
-    queue.fill(distances, static_cast<edge_t>(size + 1), size).wait();
-    distances[source] = static_cast<edge_t>(0); // Distance from source to itself is 0
-
+    distances = memory::detail::memoryAlloc<edge_t, memory::space::device>(size, queue);
+    parents = memory::detail::memoryAlloc<vertex_t, memory::space::device>(size, queue);
+    queue.fill(distances, static_cast<edge_t>(size + 1), size).wait_and_throw();
+    queue.fill(&distances[source], static_cast<edge_t>(0), 1);
     // Initialize parents
-    parents = memory::detail::memoryAlloc<vertex_t, memory::space::shared>(size, queue);
-    queue.fill(parents, static_cast<vertex_t>(-1), size).wait();
+    queue.fill(parents, static_cast<vertex_t>(-1), size);
+    queue.wait_and_throw();
+
   }
 
   size_t getVisitedVertices() const {
     size_t vertex_count = G.getVertexCount();
     size_t visited_nodes = 0;
+    auto& queue = G.getQueue();
+    std::vector<edge_t> dists (vertex_count);
+    queue.copy(distances, dists.data(), vertex_count).wait();
+
     for (size_t i = 0; i < G.getVertexCount(); i++) {
-      if (distances[i] != static_cast<edge_t>(vertex_count + 1)) { visited_nodes++; }
+      if (dists[i] != static_cast<edge_t>(vertex_count + 1)) { visited_nodes++; }
     }
     return visited_nodes;
   }
@@ -83,8 +88,12 @@ struct BFSInstance {
   size_t getVisitedEdges() const {
     size_t vertex_count = G.getVertexCount();
     size_t visited_edges = 0;
+    auto& queue = G.getQueue();
+    std::vector<edge_t> dists (vertex_count); 
+    queue.copy(distances, dists.data(), vertex_count).wait();
+    
     for (size_t i = 0; i < G.getVertexCount(); i++) {
-      if (distances[i] != static_cast<edge_t>(vertex_count + 1)) { visited_edges += G.getDegree(i); }
+      if (dists[i] != static_cast<edge_t>(vertex_count + 1)) { visited_edges += G.getDegree(i); }
     }
     return visited_edges;
   }
@@ -108,7 +117,7 @@ struct BFSInstance {
  *
  * @tparam GraphType The type of the graph on which the BFS algorithm will be performed.
  */
-template<typename GraphType> // TODO: Implement the getParents method.
+template<typename GraphType>
 class BFS {
   using vertex_t = typename GraphType::vertex_t;
   using edge_t = typename GraphType::edge_t;
@@ -125,7 +134,7 @@ public:
    * @param G The graph on which the BFS algorithm will be performed.
    * @param source The source vertex for the BFS algorithm.
    */
-  void init(vertex_t& source) { _instance = std::make_unique<detail::BFSInstance<GraphType>>(_g, source); }
+  void init(vertex_t source) { _instance = std::make_unique<detail::BFSInstance<GraphType>>(_g, source); }
 
   /**
    * @brief Resets the BFS algorithm.
@@ -176,6 +185,8 @@ public:
           [=](auto src, auto dst, auto edge, auto weight) -> bool {
             if (distances[dst] == size + 1) {
               distances[dst] = iter + 1;
+              // Several sources may race here; any of them is a valid parent (all are at distance iter).
+              parents[dst] = src;
               return true;
             }
             return false;
@@ -192,6 +203,7 @@ public:
               [=](auto src, auto dst, auto edge, auto weight) -> bool {
                 if (distances[src] == size + 1 && distances[dst] == iter) {
                   distances[src] = iter + 1;
+                  parents[src] = dst;
                   return true;
                 }
                 return false;
@@ -234,7 +246,11 @@ public:
    * @param vertex The vertex for which to get the distance.
    * @return A pointer to the array of distances.
    */
-  edge_t getDistance(size_t vertex) const { return _instance->distances[vertex]; }
+  edge_t getDistance(size_t vertex) const {
+    edge_t distance;
+    _instance->G.getQueue().copy(_instance->distances + vertex, &distance, 1).wait();
+    return distance;
+  }
 
   /**
    * @brief Returns the distances from the source vertex to all vertices in the graph.
@@ -254,10 +270,17 @@ public:
    * @param vertex The vertex for which to get the parent vertices.
    * @return A pointer to the array of parent vertices.
    */
-  vertex_t getParent(size_t vertex) const { return _instance->parents[vertex]; }
+  vertex_t getParent(size_t vertex) const {
+    vertex_t parent;
+    _instance->G.getQueue().copy(_instance->parents + vertex, &parent, 1).wait();
+    return parent;
+  }
 
   /**
    * @brief Returns the parent vertices for all vertices in the graph.
+   *
+   * The parent of a reached vertex is a neighbour one level closer to the source. The source and the unreached
+   * vertices have parent `vertex_t(-1)`.
    *
    * @return A vector of parent vertices.
    */
@@ -298,9 +321,9 @@ private:
     size_t nodes = G.getVertexCount();
 
     auto e = queue.submit([&](sycl::handler& cgh) {
-      auto sum_reduction = sycl::reduction<uint32_t>(degree_buf, cgh, sycl::plus<uint32_t>());
+      auto sum_reduction = sycl::reduction<uint32_t>(degree_buf, cgh, sycl::plus<uint32_t>(), sycl::property::reduction::initialize_to_identity{});
 
-      cgh.parallel_for<class compute_unexplored_degree_kernel>(sycl::range<1>(nodes), sum_reduction, [=](sycl::id<1> idx, auto& sum) {
+      cgh.parallel_for(sycl::range<1>(nodes), sum_reduction, [=](sycl::id<1> idx, auto& sum) {
         size_t vertex = idx[0];
         if (distances[vertex] == nodes + 1) { sum += static_cast<uint32_t>(g_device.getDegree(vertex)); }
       });

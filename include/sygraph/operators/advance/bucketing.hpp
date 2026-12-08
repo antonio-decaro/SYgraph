@@ -18,9 +18,6 @@ namespace advance {
 
 namespace detail {
 
-template<sygraph::operators::direction Direction, sygraph::frontier::frontier_view IFW, sygraph::frontier::frontier_view OFW>
-class bucketing_advance_kernel; // needed only for naming purposes
-
 template<sygraph::frontier::frontier_view IFW,
          sygraph::frontier::frontier_view OFW,
          sygraph::operators::direction Direction,
@@ -54,6 +51,7 @@ struct BucketingContext : AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT
     if constexpr (IFW == sygraph::frontier::frontier_view::vertex) {
       const uint16_t bitmap_range = this->in_dev_frontier.getBitmapRange();
       const uint32_t actual_id_offset = (state.group_offset * state.coarsening_factor) + (state.item.get_local_linear_id() / bitmap_range);
+      if (actual_id_offset >= state.offsets_size) { return this->limit; }
       const int* bitmap_offsets = this->in_dev_frontier.getOffsets();
       const auto assigned_vertex = (bitmap_offsets[actual_id_offset] * bitmap_range) + (state.item.get_local_linear_id() % bitmap_range);
       return assigned_vertex;
@@ -206,7 +204,7 @@ struct BitmapKernel {
     if (!context.isValidNeighbor(state, neighbor)) { return false; }
     if (!functor(vertex, neighbor, edge, weight)) { return false; }
     context.insert(state, vertex, neighbor);
-    if constexpr (Direction == sygraph::operators::direction::pull) {
+    if constexpr (sygraph::operators::is_short_circuit<Direction>()) {
       sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> claimed(flags[flag_index]);
       claimed.store(1);
     }
@@ -214,7 +212,7 @@ struct BitmapKernel {
   }
 
   SYCL_EXTERNAL inline bool shouldShortCircuitWorkgroup(const uint32_t slot) const {
-    if constexpr (Direction == sygraph::operators::direction::pull) {
+    if constexpr (sygraph::operators::is_short_circuit<Direction>()) {
       sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> claimed(workgroup_claimed[slot]);
       return claimed.load() != 0;
     }
@@ -222,7 +220,7 @@ struct BitmapKernel {
   }
 
   SYCL_EXTERNAL inline bool shouldShortCircuitSubgroup(const uint32_t slot) const {
-    if constexpr (Direction == sygraph::operators::direction::pull) {
+    if constexpr (sygraph::operators::is_short_circuit<Direction>()) {
       sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> claimed(subgroup_claimed[slot]);
       return claimed.load() != 0;
     }
@@ -230,7 +228,7 @@ struct BitmapKernel {
   }
 
   SYCL_EXTERNAL inline bool shouldShortCircuitLane() const {
-    if constexpr (Direction == sygraph::operators::direction::pull) { return true; }
+    if constexpr (sygraph::operators::is_short_circuit<Direction>()) { return true; }
     return false;
   }
 };
@@ -273,21 +271,21 @@ sygraph::Event launchBitmapKernel(GraphT& graph, const InFrontierT& in, const Ou
     sycl::local_accessor<uint32_t, 1> workgroup_ids{local_range, cgh};
     sycl::local_accessor<uint32_t, 1> workgroup_claimed{local_range, cgh};
 
-    cgh.parallel_for<bucketing_advance_kernel<Direction, InFW, OutFW>>(sycl::nd_range<1>{global_range, local_range},
-                                                                       bitmap_kernel_t{context,
-                                                                                       launch.graph_dev,
-                                                                                       n_edges_wg,
-                                                                                       n_edges_sg,
-                                                                                       visited,
-                                                                                       subgroup_reduce,
-                                                                                       subgroup_reduce_tail,
-                                                                                       subgroup_ids,
-                                                                                       subgroup_claimed,
-                                                                                       workgroup_reduce,
-                                                                                       workgroup_reduce_tail,
-                                                                                       workgroup_ids,
-                                                                                       workgroup_claimed,
-                                                                                       std::forward<LambdaT>(functor)});
+    cgh.parallel_for(sycl::nd_range<1>{global_range, local_range},
+                     bitmap_kernel_t{context,
+                                     launch.graph_dev,
+                                     n_edges_wg,
+                                     n_edges_sg,
+                                     visited,
+                                     subgroup_reduce,
+                                     subgroup_reduce_tail,
+                                     subgroup_ids,
+                                     subgroup_claimed,
+                                     workgroup_reduce,
+                                     workgroup_reduce_tail,
+                                     workgroup_ids,
+                                     workgroup_claimed,
+                                     std::forward<LambdaT>(functor)});
   });
   return {e};
 }
