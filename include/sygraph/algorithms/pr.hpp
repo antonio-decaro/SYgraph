@@ -11,8 +11,9 @@
  *
  * Edge weights are a runtime choice, init(weighted):
  *   - false (default): every edge counts 1 and weight(u,v) / Sigma_w(u) = 1 / outdeg(u).
- *   - true: contributions are multiplied by the edge weight (0 counts as 1, since
- *     pattern matrices store 0) and the out-degree is the sum of the weights.
+ *   - true: contributions are multiplied by the edge weight and the out-degree is the
+ *     sum of the weights. Weights must be non-negative; a vertex whose out-edges all
+ *     weigh 0 is dangling, like one without out-edges.
  * Both edge kernels are compiled and the host picks one, so there is no per-edge
  * branch and the unweighted kernel never uses the edge weight, which lets the
  * compiler drop the values[] load.
@@ -70,13 +71,12 @@ struct PRRunDetails {
 namespace detail {
 
 /**
- * @brief Factor applied to the contribution of an edge: its weight (0 counts as 1), or 1 if Weighted is false.
+ * @brief Factor applied to the contribution of an edge: its weight, or 1 if Weighted is false.
  */
 template<bool Weighted, typename WeightT>
 inline float prEdgeFactor(const WeightT& weight) {
   if constexpr (Weighted) {
-    const float w = static_cast<float>(weight);
-    return (w != 0.0f) ? w : 1.0f;
+    return static_cast<float>(weight);
   } else {
     return 1.0f;
   }
@@ -161,8 +161,7 @@ struct PRInstance {
     queue.fill(scaled_rank, 0.0f,       size);
     queue.wait_and_throw();
 
-    // Pre-compute out-degree and its reciprocal. Weighted: out-degree = sum of the
-    // out-edge weights, or the edge count when the sum is 0 (pattern MTX stores 0).
+    // Pre-compute out-degree (the sum of the out-edge weights if weighted) and its reciprocal.
     float* local_out_deg     = out_deg;
     float* local_inv_out_deg = inv_out_deg;
     auto graph_dev           = G.getDeviceGraph();
@@ -172,11 +171,11 @@ struct PRInstance {
     auto e = queue.submit([&](sycl::handler& cgh) {
       cgh.parallel_for(sycl::range<1>(size), [=](sycl::id<1> idx) {
         size_t v = idx[0];
-        float eff = static_cast<float>(graph_dev.getDegree(static_cast<vertex_t>(v)));
+        float eff = 0.0f;
         if (weighted) {
-          float w_sum = 0.0f;
-          for (auto e_idx = row_offsets[v]; e_idx < row_offsets[v + 1]; ++e_idx) { w_sum += static_cast<float>(edge_values[e_idx]); }
-          if (w_sum > 0.0f) { eff = w_sum; }
+          for (auto e_idx = row_offsets[v]; e_idx < row_offsets[v + 1]; ++e_idx) { eff += static_cast<float>(edge_values[e_idx]); }
+        } else {
+          eff = static_cast<float>(graph_dev.getDegree(static_cast<vertex_t>(v)));
         }
         local_out_deg[v]     = eff;
         local_inv_out_deg[v] = (eff > 0.0f) ? (1.0f / eff) : 0.0f;
@@ -242,7 +241,7 @@ public:
   /**
    * @brief Initializes the PR algorithm state. Call before run().
    *
-   * @param weighted Whether rank is split in proportion to the edge weights (default: evenly among the out-edges).
+   * @param weighted Whether rank is split in proportion to the edge weights (default: evenly among the out-edges). Weights must be non-negative.
    */
   void init(bool weighted = false) { _instance = std::make_unique<detail::PRInstance<GraphType>>(_g, weighted); }
 

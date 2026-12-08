@@ -24,8 +24,7 @@
  *
  * Mirrors the GPU formulation exactly: dangling mass redistributed uniformly at every
  * iteration, L-infinity convergence. If weighted, out-degree = sum of out-edge weights
- * with fallback to edge count (pattern MTX stores weights as 0) and per-edge contribution
- * multiplied by the pattern-safe weight; otherwise every edge counts 1.
+ * and per-edge contribution multiplied by the weight; otherwise every edge counts 1.
  *
  * @note Uses getRowOffsets()/getColumnIndices()/getValues() which, with
  *       GRAPH_LOCATION=device, return pointers to the host-side CSR copy
@@ -47,11 +46,11 @@ int pagerank_cpu(const GraphT& graph, std::vector<float>& rank, bool weighted, f
   for (size_t v = 0; v < N; ++v) {
     auto start = row_offsets[v];
     auto end   = row_offsets[v + 1];
-    float w_sum = 0.0f;
     if (weighted) {
-      for (auto off = start; off < end; ++off) { w_sum += static_cast<float>(values[off]); }
+      for (auto off = start; off < end; ++off) { out_deg[v] += static_cast<float>(values[off]); }
+    } else {
+      out_deg[v] = static_cast<float>(end - start);
     }
-    out_deg[v] = (w_sum > 0.0f) ? w_sum : static_cast<float>(end - start);
   }
 
   int iter = 0;
@@ -67,7 +66,7 @@ int pagerank_cpu(const GraphT& graph, std::vector<float>& rank, bool weighted, f
     float base = (1.0f - damping + dsum) / static_cast<float>(N);
     std::fill(new_rank.begin(), new_rank.end(), base);
 
-    // Push edge contributions; w is the pattern-safe edge weight (0 -> 1.0), or 1.0 if unweighted:
+    // Push edge contributions; w is the edge weight, or 1.0 if unweighted:
     //   new_rank[dst] += damping * rank[src] / out_deg[src] * w.
     for (size_t src = 0; src < N; ++src) {
       float od = out_deg[src];
@@ -76,8 +75,7 @@ int pagerank_cpu(const GraphT& graph, std::vector<float>& rank, bool weighted, f
       auto start = row_offsets[src];
       auto end   = row_offsets[src + 1];
       for (auto off = start; off < end; ++off) {
-        float wv = weighted ? static_cast<float>(values[off]) : 1.0f;
-        float w  = (wv != 0.0f) ? wv : 1.0f;
+        float w = weighted ? static_cast<float>(values[off]) : 1.0f;
         new_rank[col_indices[off]] += base_contrib * w;
       }
     }

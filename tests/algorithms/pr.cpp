@@ -9,7 +9,8 @@ using sygraph::tests::gen::csr_t;
 
 constexpr int num_iterations = 50;
 
-// Power iteration in double precision; the rank of the vertices without out-edges is spread over all the vertices.
+// Power iteration in double precision; the rank of the vertices without out-edges (or, if weighted, whose out-edges all
+// weigh 0) is spread over all the vertices.
 std::vector<double> referenceRanks(const csr_t& csr, bool weighted, double damping = 0.85) {
   const size_t n = csr.getRowOffsetsSize();
   const auto& offsets = csr.getRowOffsets();
@@ -24,7 +25,10 @@ std::vector<double> referenceRanks(const csr_t& csr, bool weighted, double dampi
     for (size_t u = 0; u < n; ++u) {
       double out = 0.0;
       for (size_t e = offsets[u]; e < offsets[u + 1]; ++e) { out += weight(e); }
-      if (out == 0.0) { dangling += rank[u]; }
+      if (out == 0.0) {
+        dangling += rank[u];
+        continue;
+      }
       for (size_t e = offsets[u]; e < offsets[u + 1]; ++e) { next[columns[e]] += damping * rank[u] * weight(e) / out; }
     }
     for (auto& r : next) { r += (1.0 - damping + damping * dangling) / n; }
@@ -79,12 +83,13 @@ int main() {
     expectAllDirections(device_graph, expected, weighted, /*power_law=*/false);
   }
 
-  // Undirected: a hub linked to half of the vertices, a path through them, and isolated vertices.
+  // Undirected: a hub linked to half of the vertices, a path through them, and isolated vertices. Some edges weigh 0,
+  // including the only edge of the last vertex of the path.
   constexpr uint hub_n = 2000;
   std::vector<sygraph::tests::gen::Edge> edges;
   for (uint v = 1; v < hub_n / 2; ++v) {
-    edges.push_back({0, v, 1 + v % 4});
-    edges.push_back({v, v + 1, 1 + v % 3});
+    edges.push_back({0, v, v % 4});
+    edges.push_back({v, v + 1, v % 3});
   }
   const auto hub = sygraph::tests::gen::csrFromEdges(hub_n, std::move(edges), /*directed=*/false);
   auto hub_graph = sygraph::tests::buildGraph(q, hub, undirected_props);
