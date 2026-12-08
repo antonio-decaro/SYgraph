@@ -4,24 +4,18 @@
 #include <numeric>
 #include <vector>
 
-// Built twice: pr_algorithm (edge weights ignored) and pr_weighted (PR_WEIGHTED defined).
-
 using sygraph::algorithms::pr_direction;
 using sygraph::tests::gen::csr_t;
 
 constexpr int num_iterations = 50;
 
 // Power iteration in double precision; the rank of the vertices without out-edges is spread over all the vertices.
-std::vector<double> referenceRanks(const csr_t& csr, double damping = 0.85) {
+std::vector<double> referenceRanks(const csr_t& csr, bool weighted, double damping = 0.85) {
   const size_t n = csr.getRowOffsetsSize();
   const auto& offsets = csr.getRowOffsets();
   const auto& columns = csr.getColumnIndices();
-#ifdef PR_WEIGHTED
   const auto& values = csr.getValues();
-  auto weight = [&](size_t e) { return static_cast<double>(values[e]); };
-#else
-  auto weight = [](size_t) { return 1.0; };
-#endif
+  auto weight = [&](size_t e) { return weighted ? static_cast<double>(values[e]) : 1.0; };
 
   std::vector<double> rank(n, 1.0 / n);
   for (int iter = 0; iter < num_iterations; ++iter) {
@@ -42,9 +36,9 @@ std::vector<double> referenceRanks(const csr_t& csr, double damping = 0.85) {
 // Runs a fixed number of iterations (epsilon = 0 never converges), so the ranks can be compared step by step with the
 // reference. The tolerance is relative because ranks are in the order of 1 / n.
 template<typename GraphT>
-auto expectRanks(GraphT& graph, const std::vector<double>& expected, pr_direction direction) {
+auto expectRanks(GraphT& graph, const std::vector<double>& expected, bool weighted, pr_direction direction) {
   sygraph::algorithms::PR pr(graph);
-  pr.init();
+  pr.init(weighted);
   const auto details = pr.run(direction, /*damping=*/0.85f, /*epsilon=*/0.0f, num_iterations);
   const auto ranks = pr.getRanks();
   assert(details.iterations == num_iterations);
@@ -55,17 +49,17 @@ auto expectRanks(GraphT& graph, const std::vector<double>& expected, pr_directio
 }
 
 template<typename GraphT>
-void expectAllDirections(GraphT& graph, const std::vector<double>& expected, bool power_law) {
-  assert(expectRanks(graph, expected, pr_direction::push).pull_steps.empty());
-  assert(expectRanks(graph, expected, pr_direction::pull).push_steps.empty());
+void expectAllDirections(GraphT& graph, const std::vector<double>& expected, bool weighted, bool power_law) {
+  assert(expectRanks(graph, expected, weighted, pr_direction::push).pull_steps.empty());
+  assert(expectRanks(graph, expected, weighted, pr_direction::pull).push_steps.empty());
 
   // Hybrid only pushes on power-law graphs; otherwise it switches to pull halfway (alpha = 0.5).
-  const auto hybrid = expectRanks(graph, expected, pr_direction::hybrid);
+  const auto hybrid = expectRanks(graph, expected, weighted, pr_direction::hybrid);
   assert(hybrid.power_law_detected == power_law);
   assert(hybrid.pull_steps.size() == (power_law ? 0 : num_iterations / 2));
 
   // Probe times one push and one pull iteration before choosing.
-  const auto probe = expectRanks(graph, expected, pr_direction::probe);
+  const auto probe = expectRanks(graph, expected, weighted, pr_direction::probe);
   assert(probe.push_steps.contains(0) && probe.pull_steps.contains(1));
 }
 
@@ -77,11 +71,13 @@ int main() {
   // Directed and sparse: push and pull read different CSRs, and many vertices have no out-edges.
   constexpr size_t n = 5000;
   const auto directed = sygraph::tests::gen::randomGraph(n, 2 * n, /*seed=*/59, /*directed=*/true, /*max_weight=*/4);
-  const auto directed_ranks = referenceRanks(directed);
   auto directed_graph = sygraph::tests::buildGraph(q, directed, directed_props);
-  expectAllDirections(directed_graph, directed_ranks, /*power_law=*/false);
   auto device_graph = sygraph::tests::buildGraph<sygraph::memory::space::device>(q, directed, directed_props);
-  expectAllDirections(device_graph, directed_ranks, /*power_law=*/false);
+  for (const bool weighted : {false, true}) {
+    const auto expected = referenceRanks(directed, weighted);
+    expectAllDirections(directed_graph, expected, weighted, /*power_law=*/false);
+    expectAllDirections(device_graph, expected, weighted, /*power_law=*/false);
+  }
 
   // Undirected: a hub linked to half of the vertices, a path through them, and isolated vertices.
   constexpr uint hub_n = 2000;
@@ -92,7 +88,9 @@ int main() {
   }
   const auto hub = sygraph::tests::gen::csrFromEdges(hub_n, std::move(edges), /*directed=*/false);
   auto hub_graph = sygraph::tests::buildGraph(q, hub, undirected_props);
-  expectAllDirections(hub_graph, referenceRanks(hub), /*power_law=*/true);
+  for (const bool weighted : {false, true}) {
+    expectAllDirections(hub_graph, referenceRanks(hub, weighted), weighted, /*power_law=*/true);
+  }
 
   // Default parameters: stops before max_iter and the ranks still sum to 1.
   sygraph::algorithms::PR pr(directed_graph);

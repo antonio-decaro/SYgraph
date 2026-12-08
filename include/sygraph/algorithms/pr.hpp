@@ -9,13 +9,13 @@
  *
  * Convergence: L-infinity, stop when max_v |rank_new[v] - rank_old[v]| < epsilon.
  *
- * Compile-time flags:
- *   -DPR_WEIGHTED : multiply edge contributions by the (pattern-safe) edge weight
- *     and make out-degree a weight sum. OFF by default: the edge functors do not
- *     touch `weight`, so the compiler removes the per-edge getEdgeWeight (values[])
- *     load. On unweighted graphs the result is identical (weight 0 -> 1.0 is a x1.0
- *     no-op) but measurably faster on the memory-bound push/pull kernels. Turn ON
- *     only for genuinely weighted graphs.
+ * Edge weights are a runtime choice, init(weighted):
+ *   - false (default): every edge counts 1 and weight(u,v) / Sigma_w(u) = 1 / outdeg(u).
+ *   - true: contributions are multiplied by the edge weight (0 counts as 1, since
+ *     pattern matrices store 0) and the out-degree is the sum of the weights.
+ * Both edge kernels are compiled and the host picks one, so there is no per-edge
+ * branch and the unweighted kernel never uses the edge weight, which lets the
+ * compiler drop the values[] load.
  *
  * Library usage: everything edge-centric goes through the framework advance
  * operator (push: advance::vertices; pull: advance::frontier<pull_all> over the
@@ -45,6 +45,7 @@
 #include <cmath>
 #include <memory>
 #include <set>
+#include <utility>
 #include <vector>
 
 /**
@@ -69,6 +70,53 @@ struct PRRunDetails {
 namespace detail {
 
 /**
+ * @brief Factor applied to the contribution of an edge: its weight (0 counts as 1), or 1 if Weighted is false.
+ */
+template<bool Weighted, typename WeightT>
+inline float prEdgeFactor(const WeightT& weight) {
+  if constexpr (Weighted) {
+    const float w = static_cast<float>(weight);
+    return (w != 0.0f) ? w : 1.0f;
+  } else {
+    return 1.0f;
+  }
+}
+
+/**
+ * @brief Push functor: the source adds its contribution to the destination.
+ *
+ * The edge functors are named types rather than lambdas, so the weighted and the unweighted
+ * kernels get distinct device symbols in the same translation unit.
+ */
+template<bool Weighted>
+struct PRPushFunctor {
+  const float* scaled_rank;
+  float* new_rank;
+
+  template<typename VertexT, typename EdgeT, typename WeightT>
+  bool operator()(const VertexT& src, const VertexT& dst, const EdgeT&, const WeightT& weight) const {
+    sygraph::sync::atomicFetchAdd(new_rank + dst, scaled_rank[src] * prEdgeFactor<Weighted>(weight));
+    return false;
+  }
+};
+
+/**
+ * @brief Pull functor, applied over the inverse CSR: src is the original destination (receives
+ * rank) and dst the original source (contributes rank).
+ */
+template<bool Weighted>
+struct PRPullFunctor {
+  const float* scaled_rank;
+  float* new_rank;
+
+  template<typename VertexT, typename EdgeT, typename WeightT>
+  bool operator()(const VertexT& src, const VertexT& dst, const EdgeT&, const WeightT& weight) const {
+    sygraph::sync::atomicFetchAdd(new_rank + src, scaled_rank[dst] * prEdgeFactor<Weighted>(weight));
+    return false;
+  }
+};
+
+/**
  * @brief Represents an instance of the PageRank algorithm on a graph.
  *
  * The PRInstance struct holds the per-vertex USM arrays used by the power
@@ -81,16 +129,17 @@ struct PRInstance {
   using weight_t = float;
 
   GraphType& G;
+  const bool weighted; /**< Whether the edge weights are used. */
   float* rank;        /**< Current PageRank values, init 1/N (shared USM, read back by getRanks()). */
   float* new_rank;    /**< Per-iteration accumulator, Fill + atomic adds (device). */
-  float* out_deg;     /**< Out-degree, = sum of out-edge weights with PR_WEIGHTED (device). */
+  float* out_deg;     /**< Out-degree, = sum of out-edge weights if weighted (device). */
   float* inv_out_deg; /**< 1 / out_deg, 0 for sinks; precomputed (device). */
   float* dsum;        /**< Dangling-node mass scalar for the current iteration (shared). */
   float* delta;       /**< L-infinity convergence scalar for the current iteration (shared). */
   float  max_out_deg = 0.0f; /**< Max out-degree; power-law detection. */
   float* scaled_rank; /**< damping * rank * inv_out_deg, precomputed so push/pull read ONE array per edge instead of two (device). */
 
-  PRInstance(GraphType& G) : G(G) {
+  PRInstance(GraphType& G, bool weighted) : G(G), weighted(weighted) {
     sycl::queue& queue = G.getQueue();
     size_t size = G.getVertexCount();
 
@@ -112,31 +161,23 @@ struct PRInstance {
     queue.fill(scaled_rank, 0.0f,       size);
     queue.wait_and_throw();
 
-    // Pre-compute out-degree and its reciprocal. The unweighted (default) path uses
-    // the device-graph API (getDegree, same pattern as bfs.hpp); the weighted path
-    // must sum values[] so it keeps the raw CSR pointers.
+    // Pre-compute out-degree and its reciprocal. Weighted: out-degree = sum of the
+    // out-edge weights, or the edge count when the sum is 0 (pattern MTX stores 0).
     float* local_out_deg     = out_deg;
     float* local_inv_out_deg = inv_out_deg;
     auto graph_dev           = G.getDeviceGraph();
-#ifdef PR_WEIGHTED
-    auto* row_offsets = graph_dev.getRowOffsets();
-    auto* edge_values = graph_dev.getValues();
-#endif
+    auto* row_offsets        = graph_dev.getRowOffsets();
+    auto* edge_values        = graph_dev.getValues();
 
     auto e = queue.submit([&](sycl::handler& cgh) {
       cgh.parallel_for(sycl::range<1>(size), [=](sycl::id<1> idx) {
         size_t v = idx[0];
-#ifdef PR_WEIGHTED
-        // Weighted: out-degree = sum of out-edge weights, fallback to edge count
-        // when the sum is 0 (pattern/unweighted MTX stores weights as 0).
-        auto start = row_offsets[v];
-        auto end   = row_offsets[v + 1];
-        float w_sum = 0.0f;
-        for (auto e_idx = start; e_idx < end; ++e_idx) { w_sum += static_cast<float>(edge_values[e_idx]); }
-        float eff = (w_sum > 0.0f) ? w_sum : static_cast<float>(end - start);
-#else
         float eff = static_cast<float>(graph_dev.getDegree(static_cast<vertex_t>(v)));
-#endif
+        if (weighted) {
+          float w_sum = 0.0f;
+          for (auto e_idx = row_offsets[v]; e_idx < row_offsets[v + 1]; ++e_idx) { w_sum += static_cast<float>(edge_values[e_idx]); }
+          if (w_sum > 0.0f) { eff = w_sum; }
+        }
         local_out_deg[v]     = eff;
         local_inv_out_deg[v] = (eff > 0.0f) ? (1.0f / eff) : 0.0f;
       });
@@ -200,8 +241,10 @@ public:
 
   /**
    * @brief Initializes the PR algorithm state. Call before run().
+   *
+   * @param weighted Whether rank is split in proportion to the edge weights (default: evenly among the out-edges).
    */
-  void init() { _instance = std::make_unique<detail::PRInstance<GraphType>>(_g); }
+  void init(bool weighted = false) { _instance = std::make_unique<detail::PRInstance<GraphType>>(_g, weighted); }
 
   /**
    * @brief Resets the PR algorithm.
@@ -249,6 +292,7 @@ public:
     float* dsum        = _instance->dsum;
     float* delta       = _instance->delta;
     float* scaled_rank = _instance->scaled_rank;
+    const bool weighted = _instance->weighted;
 
     using load_balance_t  = sygraph::operators::load_balancer;
     using direction_t     = sygraph::operators::direction;
@@ -336,20 +380,12 @@ public:
       // Edge contribution kernel (advance timed on the host for the probe).
       auto _adv_t0 = std::chrono::high_resolution_clock::now();
       if (use_push) {
-        // Push: new_rank[dst] += scaled_rank[src] (* w with PR_WEIGHTED).
-        auto e = sygraph::operators::advance::vertices<load_balance_t::workgroup_mapped>(
-            G, [=](auto src, auto dst, auto edge, auto weight) -> bool {
-              (void)edge;
-#ifdef PR_WEIGHTED
-              const float w = (static_cast<float>(weight) != 0.0f) ? static_cast<float>(weight) : 1.0f;
-#else
-              (void)weight;            // unused -> the compiler removes the per-edge values[] load
-              constexpr float w = 1.0f;
-#endif
-              const float contribution = scaled_rank[src] * w;
-              sygraph::sync::atomicFetchAdd(new_rank + dst, contribution);
-              return false;
-            });
+        // Push: new_rank[dst] += scaled_rank[src] (* edge weight if weighted).
+        auto push = [&](auto functor) {
+          return sygraph::operators::advance::vertices<load_balance_t::workgroup_mapped>(G, std::move(functor));
+        };
+        auto e = weighted ? push(detail::PRPushFunctor<true>{scaled_rank, new_rank})
+                          : push(detail::PRPushFunctor<false>{scaled_rank, new_rank});
         e.waitAndThrow();
 #ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::Push");
@@ -357,32 +393,21 @@ public:
 #endif
       } else {
         // Pull: advance::frontier<pull_all> visits EVERY vertex over the inverse CSR.
-        // Lambda args: src = original destination (receives rank), dst = original
-        // source (contributes rank).
         // The explicit 4-arg form (dummy in AND out frontier) is kept DELIBERATELY
         // over the library's tidier 3-arg overload: the two are functionally
         // identical but instantiate different kernel symbols, and the 3-arg form
-        // measured consistently slower pull on the PR_WEIGHTED build (up to +30%
+        // measured consistently slower pull on the weighted kernel (up to +30%
         // on soc-LiveJournal). Measured beats idiomatic.
         sygraph::frontier::Frontier<vertex_t, sygraph::frontier::frontier_type::none> fr_dummy;
-        auto e = sygraph::operators::advance::frontier<
-            direction_t::pull_all,
-            load_balance_t::workgroup_mapped,
-            frontier_view_t::graph,
-            frontier_view_t::graph>(
-            G, fr_dummy, fr_dummy,
-            [=](auto src, auto dst, auto edge, auto weight) -> bool {
-              (void)edge;
-#ifdef PR_WEIGHTED
-              const float w = (static_cast<float>(weight) != 0.0f) ? static_cast<float>(weight) : 1.0f;
-#else
-              (void)weight;            // unused -> the compiler removes the per-edge values[] load
-              constexpr float w = 1.0f;
-#endif
-              const float contribution = scaled_rank[dst] * w;
-              sygraph::sync::atomicFetchAdd(new_rank + src, contribution);
-              return false;
-            });
+        auto pull = [&](auto functor) {
+          return sygraph::operators::advance::frontier<
+              direction_t::pull_all,
+              load_balance_t::workgroup_mapped,
+              frontier_view_t::graph,
+              frontier_view_t::graph>(G, fr_dummy, fr_dummy, std::move(functor));
+        };
+        auto e = weighted ? pull(detail::PRPullFunctor<true>{scaled_rank, new_rank})
+                          : pull(detail::PRPullFunctor<false>{scaled_rank, new_rank});
         e.waitAndThrow();
 #ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::Pull");

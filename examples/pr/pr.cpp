@@ -22,17 +22,17 @@
 /**
  * @brief Pure-CPU power-iteration PageRank used as a reference implementation.
  *
- * Mirrors the GPU formulation exactly: out-degree = sum of out-edge weights with
- * fallback to edge count (pattern MTX stores weights as 0), per-edge contribution
- * multiplied by the pattern-safe weight, dangling mass redistributed uniformly at
- * every iteration, L-infinity convergence.
+ * Mirrors the GPU formulation exactly: dangling mass redistributed uniformly at every
+ * iteration, L-infinity convergence. If weighted, out-degree = sum of out-edge weights
+ * with fallback to edge count (pattern MTX stores weights as 0) and per-edge contribution
+ * multiplied by the pattern-safe weight; otherwise every edge counts 1.
  *
  * @note Uses getRowOffsets()/getColumnIndices()/getValues() which, with
  *       GRAPH_LOCATION=device, return pointers to the host-side CSR copy
  *       safe to read from the CPU regardless of the graph memory location.
  */
 template<typename GraphT>
-int pagerank_cpu(const GraphT& graph, std::vector<float>& rank, float damping, float epsilon, int max_iter) {
+int pagerank_cpu(const GraphT& graph, std::vector<float>& rank, bool weighted, float damping, float epsilon, int max_iter) {
   using vertex_t = typename GraphT::vertex_t;
   auto* row_offsets = graph.getRowOffsets();
   auto* col_indices = graph.getColumnIndices();
@@ -48,7 +48,9 @@ int pagerank_cpu(const GraphT& graph, std::vector<float>& rank, float damping, f
     auto start = row_offsets[v];
     auto end   = row_offsets[v + 1];
     float w_sum = 0.0f;
-    for (auto off = start; off < end; ++off) { w_sum += static_cast<float>(values[off]); }
+    if (weighted) {
+      for (auto off = start; off < end; ++off) { w_sum += static_cast<float>(values[off]); }
+    }
     out_deg[v] = (w_sum > 0.0f) ? w_sum : static_cast<float>(end - start);
   }
 
@@ -65,7 +67,7 @@ int pagerank_cpu(const GraphT& graph, std::vector<float>& rank, float damping, f
     float base = (1.0f - damping + dsum) / static_cast<float>(N);
     std::fill(new_rank.begin(), new_rank.end(), base);
 
-    // Push edge contributions with the pattern-safe per-edge weight (weight 0 -> 1.0):
+    // Push edge contributions; w is the pattern-safe edge weight (0 -> 1.0), or 1.0 if unweighted:
     //   new_rank[dst] += damping * rank[src] / out_deg[src] * w.
     for (size_t src = 0; src < N; ++src) {
       float od = out_deg[src];
@@ -74,7 +76,7 @@ int pagerank_cpu(const GraphT& graph, std::vector<float>& rank, float damping, f
       auto start = row_offsets[src];
       auto end   = row_offsets[src + 1];
       for (auto off = start; off < end; ++off) {
-        float wv = static_cast<float>(values[off]);
+        float wv = weighted ? static_cast<float>(values[off]) : 1.0f;
         float w  = (wv != 0.0f) ? wv : 1.0f;
         new_rank[col_indices[off]] += base_contrib * w;
       }
@@ -129,11 +131,11 @@ static constexpr double PR_VAL_GPU_DET_TOL = 1e-5;
  * host-side CSR copy.
  */
 template<typename GraphT, typename PRT>
-bool validate(const GraphT& graph, PRT& pr, sygraph::algorithms::pr_direction direction,
+bool validate(const GraphT& graph, PRT& pr, bool weighted, sygraph::algorithms::pr_direction direction,
               float damping, float epsilon, int max_iter, float alpha, float beta,
               bool gpu_determinism) {
   std::vector<float> reference_rank;
-  int cpu_iters = pagerank_cpu(graph, reference_rank, damping, epsilon, max_iter);
+  int cpu_iters = pagerank_cpu(graph, reference_rank, weighted, damping, epsilon, max_iter);
   std::vector<float> gpu_ranks = pr.getRanks();   // run 1 (converged in main)
   const size_t N = graph.getVertexCount();
 
@@ -146,7 +148,7 @@ bool validate(const GraphT& graph, PRT& pr, sygraph::algorithms::pr_direction di
   if (gpu_determinism) {
     determinism_checked = true;
     pr.reset();
-    pr.init();
+    pr.init(weighted);
     pr.run(direction, damping, epsilon, max_iter, alpha, beta);
     std::vector<float> gpu_ranks2 = pr.getRanks();   // run 2
     for (size_t i = 0; i < N; ++i) {
@@ -326,6 +328,7 @@ int main(int argc, char** argv) {
   std::string advance_mode = "push";
   float alpha = 15.0f;
   float beta  = 18.0f;
+  bool  weighted = false;
   bool  debug_mode = false;
   bool  gpu_determinism = false;
 
@@ -337,6 +340,7 @@ int main(int argc, char** argv) {
       ->check(CLI::IsMember({"push", "pull", "hybrid", "probe"}, CLI::ignore_case));
   app.add_option("--alpha",    alpha, "Alpha parameter for hybrid PR (push -> pull threshold)")->check(CLI::PositiveNumber);
   app.add_option("--beta",     beta,  "Beta parameter for hybrid PR (pull -> push threshold)")->check(CLI::PositiveNumber);
+  app.add_flag("--weighted",   weighted, "Use the edge weights (by default every edge counts 1)");
   app.add_flag("--debug",      debug_mode, "Print N/E/max_od/is_power_law/effective-direction and the rank sum after 1 iteration");
   app.add_flag("--gpu-determinism", gpu_determinism, "Validation: run PageRank a second time and report MaxGpuGpuDiff (GPU-vs-GPU determinism). Adds a full GPU run; do NOT combine with -v (profiling).");
 
@@ -370,7 +374,7 @@ int main(int argc, char** argv) {
   printGraphInfo(G);
 
   sygraph::algorithms::PR pr{G};
-  pr.init();
+  pr.init(weighted);
 
   // One-iteration probe on a separate instance: prints the topology signals and
   // the rank sum after a single iteration. With direction=pull, a rank sum of
@@ -378,7 +382,7 @@ int main(int argc, char** argv) {
   // vertices; ~1.0 means it is processing all N.
   if (debug_mode) {
     sygraph::algorithms::PR pr_probe{G};
-    pr_probe.init();
+    pr_probe.init(weighted);
     auto pd = pr_probe.run(advance_direction, damping, epsilon, /*max_iter=*/1, alpha, beta);
     auto probe_ranks = pr_probe.getRanks();
     double probe_sum = std::accumulate(probe_ranks.begin(), probe_ranks.end(), 0.0);
@@ -395,6 +399,7 @@ int main(int argc, char** argv) {
             << " (damping=" << damping
             << ", epsilon=" << epsilon
             << ", max_iter=" << max_iter
+            << ", weighted=" << (weighted ? "yes" : "no")
             << ", advance=" << directionToString(advance_direction);
   if (advance_direction == sygraph::algorithms::pr_direction::hybrid) {
     std::cout << ", alpha=" << alpha << ", beta=" << beta;
@@ -417,7 +422,7 @@ int main(int argc, char** argv) {
   if (opts.validate) {
     std::cout << "Validation: [";
     auto validation_start = std::chrono::high_resolution_clock::now();
-    if (!validate(G, pr, advance_direction, damping, epsilon, max_iter, alpha, beta, gpu_determinism)) {
+    if (!validate(G, pr, weighted, advance_direction, damping, epsilon, max_iter, alpha, beta, gpu_determinism)) {
       std::cout << failString();
     } else {
       std::cout << successString();
