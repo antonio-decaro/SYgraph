@@ -93,3 +93,31 @@ jobs:
         with:
           name: sygraph-docs
           path: build/docs
+
+      # Doxygen writes the HTML site straight into build/docs (HTML_OUTPUT = .).
+      - name: Upload documentation for GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/docs
+
+  # Publishes the Doxygen site to GitHub Pages on every push to main.
+  # Requires Settings > Pages > Source = "GitHub Actions" in the repository.
+  deploy-docs:
+    name: Deploy documentation
+    needs: docs
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
