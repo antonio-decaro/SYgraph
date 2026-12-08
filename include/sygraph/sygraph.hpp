@@ -39,6 +39,7 @@
 #include <sygraph/algorithms/sssp.hpp>
 #include <sygraph/algorithms/tc.hpp>
 #include <sygraph/algorithms/pr.hpp>
+#include <sygraph/algorithms/kcore.hpp>
 
 // Include sync
 #include <sygraph/sync/atomics.hpp>
