@@ -18,33 +18,47 @@ namespace graph {
  * @class Graph
  * @brief Abstract base class representing a graph.
  *
- * This class provides an interface for graph operations and properties.
+ * This class provides the host-side interface for graph queries and properties.
  * It is intended to be subclassed to provide specific graph implementations.
+ * Use graph::build::fromCSR() to create a graph.
+ *
+ * @tparam VertexT The type of the vertex identifiers.
+ * @tparam EdgeT The type of the edge identifiers.
+ * @tparam WeightT The type of the edge weights.
  *
  * @note This class is abstract and cannot be instantiated directly.
  */
 template<typename VertexT, typename EdgeT, typename WeightT>
 class Graph {
 public:
+  /// @brief Constructs a graph with the given properties.
   Graph(Properties properties) : _properties(properties) {}
   Graph() = default;
 
   ~Graph() = default;
 
+  /// @brief Returns the properties the graph was built with.
   const Properties& getProperties() const { return _properties; }
 
+  /// @brief Returns the number of vertices.
   virtual inline size_t getVertexCount() const = 0;
 
+  /// @brief Returns the number of edges. An undirected edge stored in both directions counts twice.
   virtual inline size_t getEdgeCount() const = 0;
 
+  /// @brief Returns the out-degree of a vertex.
   virtual inline size_t getDegree(VertexT vertex) const = 0;
 
+  /// @brief Returns the identifier of the first out-edge of a vertex.
   virtual inline VertexT getFirstNeighbor(VertexT vertex) const = 0;
 
+  /// @brief Returns the source vertex of an edge.
   virtual inline VertexT getSourceVertex(EdgeT edge) const = 0;
 
+  /// @brief Returns the destination vertex of an edge.
   virtual inline VertexT getDestinationVertex(EdgeT edge) const = 0;
 
+  /// @brief Returns the weight of an edge.
   virtual inline WeightT getEdgeWeight(EdgeT edge) const = 0;
 
 private:

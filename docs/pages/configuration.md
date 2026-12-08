@@ -1,0 +1,122 @@
+# Configuration and Profiling {#configuration}
+
+[TOC]
+
+## CMake options
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `SYGRAPH_BITMAP_SIZE` | Integer | `32` | Frontier bitmap word size in bits: `32` or `64`. Defines `BITMAP_SIZE`. |
+| `SYGRAPH_CU_SIZE` | Integer | `512` | Work-group size of the operator kernels. Defines `CU_SIZE`. |
+| `SYGRAPH_ENABLE_PROFILING` | Boolean | `OFF` | Records operator kernel events for `sygraph::Profiler`. Defines `ENABLE_PROFILING`. |
+| `SYGRAPH_ENABLE_PREFETCH` | Boolean | `OFF` | Prefetches `shared` USM allocations to the device when they are made. Defines `ENABLE_PREFETCH`. |
+| `SYGRAPH_BUILD_EXAMPLES` | Boolean | `OFF` | Builds the command-line examples into `build/bin`. |
+| `SYGRAPH_BUILD_TESTS` | Boolean | `OFF` | Builds the test suite; run it with `ctest --test-dir build/tests`. |
+| `SYGRAPH_DOCS` | Boolean | `OFF` | Adds the `doc` target, which generates this documentation into `build/docs`. |
+| `GRAPH_LOCATION` | String | `device` | Examples only: memory space of the graph, `host`, `device` or `shared`. |
+| `ARCH` | String | empty | Examples and tests only: ahead-of-time target passed to `-fsycl-targets`, e.g. `nvidia_gpu_sm_80`, `spir64`, `amd_gpu_gfx90a`. |
+
+The four `SYGRAPH_*` library options become `INTERFACE` compile definitions of the `sygraph` target. Every target
+that links `sygraph` gets them. Without CMake, define them yourself (`-DBITMAP_SIZE=32 -DCU_SIZE=512`).
+
+## Tuning for the device
+
+### `BITMAP_SIZE`
+
+The multi-level bitmap frontier maps one bitmap word to one sub-group (warp or wavefront). Set `SYGRAPH_BITMAP_SIZE`
+to the device's sub-group size:
+
+| Device | Typical sub-group size | `SYGRAPH_BITMAP_SIZE` |
+|--------|------------------------|-----------------------|
+| NVIDIA GPUs | 32 | `32` |
+| Intel GPUs | 16 or 32 | `32` |
+| AMD GPUs (CDNA, GCN) | 64 | `64` |
+| AMD GPUs (RDNA) | 32 (wave32) | `32` |
+
+### `CU_SIZE`
+
+The work-group size of the advance kernels. It must not exceed the device's maximum work-group size
+(`sycl::info::device::max_work_group_size`), and should be a multiple of the sub-group size. `512` works well on
+current GPUs. Try `256` or `1024` when tuning for a specific device.
+
+### Graph location
+
+The memory space passed to `graph::build::fromCSR<Space>` (see @ref core_concepts) has a large effect on performance.
+`device` is the fastest. Use `shared` with `SYGRAPH_ENABLE_PREFETCH=ON` when you need the graph on both sides, and
+`host` only for debugging.
+
+### Ahead-of-time compilation
+
+Without a target, the SYCL compiler emits intermediate code that is JIT-compiled the first time each kernel is
+launched, which adds latency to the first run. Compile ahead of time for the target device with `-DARCH=<target>`
+(examples and tests) or `-fsycl-targets=<target>` (your own project).
+
+## Profiling
+
+Build with `-DSYGRAPH_ENABLE_PROFILING=ON`. The operators and algorithms then record the event of every kernel they
+launch, grouped by tag (`advance`, `filter`, `computeActiveFrontier`, …), and `sygraph::Profiler` reports the
+times. The queue must be created with profiling enabled:
+
+```cpp
+#include <sygraph/sygraph.hpp>   // includes the profiler when ENABLE_PROFILING is defined
+
+sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::enable_profiling()};
+auto G = sygraph::graph::build::fromCSR<sygraph::memory::space::device>(q, csr, props);
+
+sygraph::algorithms::BFS bfs{G};
+bfs.init(0);
+bfs.run();
+
+sygraph::Profiler::print();       // time per tag, total GPU time and edge throughput (MTEPS)
+sygraph::Profiler::print(true);   // same, with the time of every launch
+sygraph::Profiler::clear();       // release the recorded events
+```
+
+Output of a BFS on a graph with 200,000 vertices and 4 million edges, on an A100:
+
+```
+ Kernel [clearFrontierLevel_1 x 4] Time: 0.01741 ms
+ Kernel [clearFrontierLevel_0 x 4] Time: 0.024576 ms
+ Kernel [advance x 4] Time: 0.698368 ms
+ Kernel [frontier_size_fetch x 4] Time: 0.062465 ms
+ Kernel [computeActiveFrontier x 4] Time: 0.065535 ms
+ Kernel [clearFrontierOffsets x 4] Time: 0.016385 ms
+ Kernel [isFrontierEmpty x 5] Time: 0.036864 ms
+ Kernel [insertFrontierElement x 1] Time: 0.012289 ms
+Total GPU Time: 0.933892 ms
+Total Edge-Througput (MTEPS): 4283.15 MTEPS
+```
+
+The edge throughput counts the edges the algorithm reports as visited, through `Profiler::addVisitedEdges`.
+
+@note Call `sygraph::Profiler::clear()` before your program exits. The recorded events must be released while the
+SYCL runtime is still alive.
+
+To time your own kernels or operators, record their events as well:
+
+```cpp
+#ifdef ENABLE_PROFILING
+auto e = sygraph::operators::advance::frontier<...>(G, in, out, functor);
+sygraph::Profiler::addEvent(e, "my_advance");
+#endif
+```
+
+You can also read the time of a single operator directly from its event, when the queue has profiling enabled,
+without the `ENABLE_PROFILING` macro:
+
+```cpp
+sygraph::Event e = sygraph::operators::advance::frontier<...>(G, in, out, functor);
+e.waitAndThrow();
+float ms = e.getRuntime();
+```
+
+## Building this documentation
+
+```bash
+cmake -S . -B build -DSYGRAPH_DOCS=ON
+cmake --build build --target doc
+# open build/docs/index.html
+```
+
+If Doxygen is not installed, the build downloads a pinned Doxygen release on Linux x86-64 hosts. The pages are
+written in Markdown under `docs/pages/`, and the API reference is generated from the comments in `include/`.

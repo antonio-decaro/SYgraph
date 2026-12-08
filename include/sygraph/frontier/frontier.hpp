@@ -34,13 +34,31 @@ class frontier_impl_t<T, frontier_type::mlb> : public FrontierMLB<T> {
 
 /**
  * @class Frontier
- * @brief A class that extends the functionality of detail::frontier_impl_t.
+ * @brief A device-resident set of active elements (usually vertices), the input and output of the operators.
  *
- * This class serves as a public interface for the frontier implementation.
- * It inherits from detail::frontier_impl_t and exposes its constructor.
+ * Create one with makeFrontier(), or with `Frontier<T, Type>(queue, num_elements)`. Frontiers are move-only and free
+ * their device memory when destroyed.
  *
- * @tparam T The type parameter for the frontier implementation.
- * @tparam Type The frontier implementation (bitmap, mlb).
+ * Host-side methods (each launches a kernel and blocks):
+ * - `insert(v)`, `remove(v)`, `check(v)`: add, remove or test one element;
+ * - `empty()`, `size()`: whether the frontier is empty, and its number of active elements;
+ * - `clear()`: removes every element;
+ * - `merge(other)`, `intersect(other)`: in-place union and intersection with another frontier;
+ * - `saveState()`, `loadState(state)` (`mlb` only): snapshot of the bitmap to host memory, and restore;
+ * - `getDeviceFrontier()`: the device view, whose `insert`, `remove`, `check` and `set` can be called from kernels.
+ *
+ * @code
+ * auto in = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::mlb>(q, G);
+ * in.insert(source);
+ * while (!in.empty()) {
+ *   // operators read `in` and write `out`
+ *   sygraph::frontier::swap(in, out);
+ *   out.clear();
+ * }
+ * @endcode
+ *
+ * @tparam T The type of the elements (`vertex_t` for vertex frontiers).
+ * @tparam Type The frontier implementation: `mlb` (multi-level bitmap, recommended) or `bitmap` (deprecated).
  */
 template<typename T, frontier_type Type = frontier_type::mlb>
 class Frontier : public detail::frontier_impl_t<T, Type> {
@@ -58,7 +76,7 @@ public:
  * - If the view type is `frontier_view::edge`, the Frontier size is set to the number of edges in the graph.
  *
  * @tparam View The view type, which can be either `frontier_view::vertex` or `frontier_view::edge`.
- * @tparam Type The type of elements stored in the Frontier.
+ * @tparam Type The frontier implementation (`frontier_type::mlb` or `frontier_type::bitmap`).
  * @tparam GraphType The type of the graph.
  * @param q The SYCL queue used for the Frontier.
  * @param graph The graph from which the Frontier is created.
@@ -82,9 +100,8 @@ auto makeFrontier(sycl::queue& q, const GraphType& graph) {
 /**
  * @brief Swaps the contents of two Frontier objects.
  *
- * This function swaps the contents of two Frontier objects based on their frontier type.
- * If the frontier type is bitmap, it uses FrontierBitmap's swap method.
- * If the frontier type is mlb, it uses FrontierMLB's swap method.
+ * Exchanges the device buffers of the two frontiers in constant time, without copying. Typically used at the end of an
+ * iteration, to make the output frontier the input of the next one.
  *
  * @tparam T The type of elements in the Frontier.
  * @tparam FT The frontier type, which determines the specific swap method to use.

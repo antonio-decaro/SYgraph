@@ -20,24 +20,31 @@
 namespace sygraph {
 namespace operators {
 
+/**
+ * @brief The advance operator: visits the edges of a set of vertices and applies a functor to each edge.
+ *
+ * The functor has the signature `bool(vertex_t src, vertex_t dst, edge_t edge, weight_t weight)` and runs on the
+ * device. When it returns true and an output frontier is given, `dst` (push) or `src` (pull) is inserted into the
+ * output frontier.
+ */
 namespace advance {
 
 /**
- * @brief Processes the vertices of a graph using a specified functor.
+ * @brief Visits the out-edges of every vertex of the graph, collecting vertices into an output frontier.
  *
- * This function processes the vertices of the given graph using the provided functor.
- * It utilizes a load balancer to determine the appropriate processing strategy.
+ * Calls `functor(src, dst, edge, weight)` for every edge of the graph (push direction). When it returns true, `dst` is
+ * inserted into `out`.
  *
+ * @tparam Lb The load balancer: `workgroup_mapped` or `bucketing`.
+ * @tparam FW The view of the output frontier (`vertex`, or `none` to discard the functor's result).
  * @tparam GraphT The type of the graph.
+ * @tparam LambdaT The type of the functor.
  * @tparam T The type of the elements in the frontier.
  * @tparam FrontierType The type of the frontier.
- * @tparam LambdaT The type of the functor.
- * @tparam Lb The load balancer type.
- * @tparam FW The frontier view type.
  *
  * @param graph The graph to be processed.
  * @param out The output frontier where the results will be stored.
- * @param functor The functor to be applied to each vertex.
+ * @param functor The functor applied to each edge: `bool(src, dst, edge, weight)`.
  *
  * @return A sygraph::Event representing the processing event.
  *
@@ -65,18 +72,25 @@ sygraph::Event vertices(GraphT& graph, sygraph::frontier::Frontier<T, FrontierTy
 }
 
 /**
- * @brief Applies a functor to all vertices in the graph.
+ * @brief Visits the out-edges of every vertex of the graph.
  *
- * This function iterates over all vertices in the provided graph and applies
- * the given functor to each vertex. It uses a specified load balancer to
- * distribute the work. The output is not stored in any frontier.
+ * Calls `functor(src, dst, edge, weight)` for every edge of the graph (push direction). The functor's result is
+ * discarded, so it typically updates per-vertex arrays.
  *
- * @tparam Lb The load balancer type to be used.
+ * @code
+ * // In-degree of every vertex.
+ * advance::vertices<load_balancer::workgroup_mapped>(G, [=](auto src, auto dst, auto edge, auto weight) {
+ *   sygraph::sync::atomicFetchAdd(in_degree + dst, 1u);
+ *   return false;
+ * }).waitAndThrow();
+ * @endcode
+ *
+ * @tparam Lb The load balancer: `workgroup_mapped` or `bucketing`.
  * @tparam GraphT The type of the graph.
- * @tparam LambdaT The type of the functor to be applied to each vertex.
+ * @tparam LambdaT The type of the functor.
  *
- * @param graph The graph whose vertices will be processed.
- * @param functor The functor to be applied to each vertex.
+ * @param graph The graph whose edges will be processed.
+ * @param functor The functor applied to each edge: `bool(src, dst, edge, weight)`.
  *
  * @return An event representing the completion of the operation.
  */
@@ -87,11 +101,23 @@ sygraph::Event vertices(GraphT& graph, LambdaT&& functor) {
 }
 
 /**
- * @brief Processes the frontier of a graph using a specified load balancer and functor.
+ * @brief Visits the edges of the vertices in a frontier, collecting vertices into an output frontier.
  *
- * This function processes the frontier of a graph using the specified load balancer
- * and functor. It supports different types of load balancers and invokes the appropriate
- * implementation based on the load balancer type.
+ * - push: for every vertex in `in`, calls `functor(src, dst, edge, weight)` on each out-edge; `dst` is inserted into
+ *   `out` when the functor returns true.
+ * - pull / pull_all: for every vertex `src` not in `in`, calls `functor(src, dst, edge, weight)` on each in-edge whose
+ *   source `dst` is in `in`; `src` is inserted into `out` when the functor returns true. With `pull`, `src` stops
+ *   scanning after the first success. Requires an `mlb` input frontier, and the inverse graph of directed graphs.
+ *
+ * With `InView = frontier_view::graph`, every vertex is processed and `in` is ignored.
+ *
+ * @code
+ * advance::frontier<direction::push, load_balancer::workgroup_mapped, frontier_view::vertex, frontier_view::vertex>(
+ *     G, in, out, [=](auto src, auto dst, auto edge, auto weight) -> bool {
+ *       vertex_t expected = unvisited;
+ *       return sygraph::sync::cas(level + dst, expected, iter + 1);
+ *     }).waitAndThrow();
+ * @endcode
  *
  * @tparam Direction The traversal direction (`push`, `pull`, or `pull_all`). Only honored by the `workgroup_mapped` and
  *                   `bucketing` load balancers; `workitem_mapped` always performs a push advance.
@@ -107,7 +133,7 @@ sygraph::Event vertices(GraphT& graph, LambdaT&& functor) {
  * @param graph The graph to process.
  * @param in The input frontier.
  * @param out The output frontier.
- * @param functor The functor to apply to each element in the frontier.
+ * @param functor The functor applied to each edge: `bool(src, dst, edge, weight)`.
  * @param expected_size The expected number of active elements in the input frontier. If not provided, it is set to
  *                      `frontier::size::fetch_from_memory` (-1), meaning that the actual size is fetched from memory. If it is
  *                      set to `frontier::size::infer_from_device` (0), the size is unknown and all the GPU processing units are used.
@@ -142,6 +168,11 @@ sygraph::Event frontier(GraphT& graph,
   }
 }
 
+/**
+ * @brief Push advance over a frontier, collecting vertices into an output frontier.
+ *
+ * Same as the overload with an explicit `Direction`, with `Direction = direction::push`.
+ */
 template<sygraph::operators::load_balancer Lb,
          frontier::frontier_view InView,
          frontier::frontier_view OutView,
@@ -168,11 +199,9 @@ sygraph::Event frontier(GraphT& graph,
 }
 
 /**
- * @brief Applies a functor to a graph's frontier using a specified load balancer and input view.
+ * @brief Visits the edges of the vertices in a frontier, without an output frontier.
  *
- * This function processes the given frontier of a graph using the provided functor. It utilizes
- * a specified load balancer and input view type to manage the processing. The function returns
- * an event representing the completion of the operation. The output is not stored in any frontier.
+ * Same traversal as the overload with an output frontier; the functor's result is discarded.
  *
  * @tparam Direction The traversal direction (`push`, `pull`, or `pull_all`). Only honored by the `workgroup_mapped` and
  *                   `bucketing` load balancers; `workitem_mapped` always performs a push advance.
@@ -185,7 +214,7 @@ sygraph::Event frontier(GraphT& graph,
  *
  * @param graph The graph to be processed.
  * @param in The input frontier to be processed.
- * @param functor The functor to be applied to the frontier.
+ * @param functor The functor applied to each edge: `bool(src, dst, edge, weight)`.
  * @param expected_size The expected number of active elements in the input frontier. If not provided, it is set to
  * `frontier::size::fetch_from_memory` (-1), meaning that the actual size is fetched from memory. If it is set to
  * `frontier::size::infer_from_device` (0), the size is unknown and all the GPU processing units are used.
@@ -207,6 +236,11 @@ sygraph::Event frontier(GraphT& graph,
   return frontier<Direction, Lb, InView, sygraph::frontier::frontier_view::none>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
 }
 
+/**
+ * @brief Push advance over a frontier, without an output frontier.
+ *
+ * Same as the overload with an explicit `Direction`, with `Direction = direction::push`.
+ */
 template<sygraph::operators::load_balancer Lb,
          frontier::frontier_view InView,
          typename GraphT,

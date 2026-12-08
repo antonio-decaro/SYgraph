@@ -12,12 +12,24 @@ namespace sygraph {
 namespace graph {
 namespace detail {
 
+/**
+ * @brief Device view of a CSR graph, returned by GraphCSR::getDeviceGraph() and GraphCSR::getInverseDeviceGraph().
+ *
+ * A trivially copyable handle holding raw USM pointers. Capture it by value in kernels and operator functors. It does
+ * not own its memory: it is valid only while the GraphCSR it came from is alive.
+ *
+ * @tparam IndexT The type used to represent vertices.
+ * @tparam OffsetT The type used to represent edges.
+ * @tparam ValueT The type used to represent weights.
+ */
 template<typename IndexT, typename OffsetT, typename ValueT>
 class GraphCSRDevice {
 public:
   using vertex_t = IndexT; ///< The type used to represent vertices of the graph.
   using edge_t = OffsetT;  ///< The type used to represent edges of the graph.
   using weight_t = ValueT; ///< The type used to represent weights of the graph.
+
+  /// @brief Iterator over the neighbours of a vertex. Dereferencing yields the neighbour; getIndex() the edge id.
   struct NeighborIterator {
     NeighborIterator(IndexT* start_ptr, IndexT* ptr) : _start_ptr(start_ptr), _ptr(ptr) {}
 
@@ -64,19 +76,23 @@ public:
   SYCL_EXTERNAL inline size_t getDegree(vertex_t vertex) const { return _row_offsets[vertex + 1] - _row_offsets[vertex]; }
 
   /**
-   * @brief Returns the index of the first neighbor of a vertex in the graph.
+   * @brief Returns the edge id of the first out-edge of a vertex, i.e. its row offset.
    * @param vertex The vertex.
-   * @return The index of the first neighbor.
+   * @return The id of the first out-edge; the out-edges are `[getFirstNeighbor(v), getFirstNeighbor(v) + getDegree(v))`.
    */
   SYCL_EXTERNAL inline vertex_t getFirstNeighbor(vertex_t vertex) const { return _row_offsets[vertex]; }
 
-  // getters
+  /// @brief Returns the device pointer to the column indices (edge destinations).
   SYCL_EXTERNAL IndexT* getColumnIndices() const { return _column_indices; }
 
+  /// @brief Returns the device pointer to the row offsets.
   SYCL_EXTERNAL OffsetT* getRowOffsets() const { return _row_offsets; }
 
+  /// @brief Returns the device pointer to the edge weights.
   SYCL_EXTERNAL ValueT* getValues() const { return _nnz_values; }
 
+  /// @brief Returns the source vertex of an edge, found by binary search over the row offsets.
+  /// @return The source vertex, or getVertexCount() if `edge` is out of range.
   SYCL_EXTERNAL vertex_t getSourceVertex(edge_t edge) const {
     // binary search
     vertex_t low = 0;
@@ -94,18 +110,32 @@ public:
     return _n_rows;
   }
 
+  /// @brief Returns the destination vertex of an edge.
   SYCL_EXTERNAL vertex_t getDestinationVertex(edge_t edge) const { return _column_indices[edge]; }
 
+  /// @brief Returns the weight of an edge.
   SYCL_EXTERNAL weight_t getEdgeWeight(edge_t edge) const { return _nnz_values[edge]; }
 
+  /// @brief Returns an iterator to the first neighbour of a vertex.
   SYCL_EXTERNAL inline GraphCSRDevice::NeighborIterator begin(vertex_t vertex) const {
     return NeighborIterator(_column_indices, _column_indices + _row_offsets[vertex]);
   }
 
+  /// @brief Returns an iterator past the last neighbour of a vertex.
   SYCL_EXTERNAL inline GraphCSRDevice::NeighborIterator end(vertex_t vertex) const {
     return NeighborIterator(_column_indices, _column_indices + _row_offsets[vertex + 1]);
   }
 
+  /**
+   * @brief Counts the common neighbours of two vertices by merging their adjacency lists.
+   *
+   * The adjacency lists must be sorted by vertex id, as the readers produce them.
+   *
+   * @param src The first vertex.
+   * @param dst The second vertex.
+   * @param func Called with each common neighbour.
+   * @return The number of common neighbours.
+   */
   template<typename Func>
   SYCL_EXTERNAL inline size_t getIntersectionCount(const vertex_t& src, const vertex_t& dst, Func&& func) const {
     size_t count = 0;
@@ -142,19 +172,18 @@ public:
   ValueT* _nnz_values;     ///< Pointer to the non-zero values of the graph.
 };
 
+/**
+ * @brief A graph in Compressed Sparse Row (CSR) format, stored in USM memory.
+ *
+ * Created by graph::build::fromCSR(). Owns the device copies of the CSR (and, for directed graphs, of its transpose)
+ * and a host copy of the CSR. Move-only; it must not outlive its queue.
+ *
+ * @tparam Space The memory space of the graph's arrays.
+ * @tparam IndexT The type used to represent vertices.
+ * @tparam OffsetT The type used to represent edges. Must be the same type as `IndexT`.
+ * @tparam ValueT The type used to represent edge weights.
+ */
 template<memory::space Space, typename IndexT, typename OffsetT, typename ValueT>
-/**
- * @file graph_csr.hpp
- * @brief Contains the definition of the graph_csr_t class.
- */
-
-/**
- * @class graph_csr_t
- * @brief Represents a graph in Compressed Sparse Row (CSR) format.
- * @tparam index_t The type used to represent indices of the graph.
- * @tparam offset_t The type used to represent offsets of the graph.
- * @tparam value_t The type used to represent values of the graph.
- */
 class GraphCSR : public Graph<IndexT, OffsetT, ValueT> {
 public:
   using vertex_t = IndexT; ///< The type used to represent vertices of the graph.
@@ -162,7 +191,7 @@ public:
   using weight_t = ValueT; ///< The type used to represent weights of the graph.
 
   /**
-   * @brief Constructs a graph_csr_t object.
+   * @brief Copies a CSR matrix to USM memory.
    * @param q The SYCL queue to be used for memory operations.
    * @param csr The CSR format of the graph.
    * @param properties The properties of the graph.
@@ -172,6 +201,7 @@ public:
     initializeGraphStorage(_csr, properties);
   }
 
+  /// @brief As the copying constructor, but takes ownership of the host CSR.
   GraphCSR(sycl::queue& q, formats::CSR<ValueT, IndexT, OffsetT>&& csr, Properties properties)
       : Graph<IndexT, OffsetT, ValueT>(properties), _queue(q), _csr(std::move(csr)), _owns_inverse_graph(properties.directed) {
     initializeGraphStorage(_csr, properties);
@@ -191,7 +221,7 @@ public:
   GraphCSR& operator=(GraphCSR&&) = delete;
 
   /**
-   * @brief Destroys the graph_csr_t object and frees the allocated memory.
+   * @brief Frees the graph's USM memory.
    */
   ~GraphCSR() {
     releaseGraphStorage(_device_graph);
@@ -203,10 +233,10 @@ public:
     }
   }
 
-  /* Methods */
-
+  /// @brief Returns the device view of the graph (outgoing edges), for use inside kernels.
   auto& getDeviceGraph() { return _device_graph; }
 
+  /// @brief Returns the device view of the transposed graph (incoming edges). For undirected graphs, same as getDeviceGraph().
   auto& getInverseDeviceGraph() { return _inverse_device_graph; }
 
   /* Override superclass methods */
@@ -237,9 +267,9 @@ public:
   }
 
   /**
-   * @brief Returns the index of the first neighbor of a vertex in the graph.
+   * @brief Returns the edge id of the first out-edge of a vertex, i.e. its row offset.
    * @param vertex The vertex.
-   * @return The index of the first neighbor.
+   * @return The id of the first out-edge.
    */
   vertex_t getFirstNeighbor(vertex_t vertex) const override {
     if constexpr (Space == memory::space::device) {
@@ -249,6 +279,7 @@ public:
     }
   }
 
+  /// @brief Returns the source vertex of an edge (binary search over the row offsets).
   vertex_t getSourceVertex(edge_t edge) const override {
     if constexpr (Space == memory::space::device) {
       // binary search
@@ -269,6 +300,7 @@ public:
     }
   }
 
+  /// @brief Returns the destination vertex of an edge.
   vertex_t getDestinationVertex(edge_t edge) const override {
     if constexpr (Space == memory::space::device) {
       return _csr.getColumnIndices()[edge];
@@ -277,6 +309,7 @@ public:
     }
   }
 
+  /// @brief Returns the weight of an edge.
   weight_t getEdgeWeight(edge_t edge) const override {
     if constexpr (Space == memory::space::device) {
       return _csr.getValues()[edge];
@@ -288,8 +321,8 @@ public:
   /* Getters and Setters for CSR Graph */
 
   /**
-   * @brief Returns the number of rows in the graph.
-   * @return The number of rows.
+   * @brief Returns the size of the row offsets array, i.e. the number of vertices plus one.
+   * @return The number of row offsets.
    */
   IndexT getOffsetsSize() const { return _device_graph.getVertexCount() + 1; }
 
@@ -301,6 +334,9 @@ public:
 
   /**
    * @brief Returns a pointer to the column indices of the graph.
+   *
+   * The pointer is host-accessible: for a `device` graph it points into the host copy of the CSR, otherwise into the
+   * USM arrays.
    * @return A pointer to the column indices.
    */
   IndexT* getColumnIndices() {
@@ -313,6 +349,9 @@ public:
 
   /**
    * @brief Returns a constant pointer to the column indices of the graph.
+   *
+   * The pointer is host-accessible: for a `device` graph it points into the host copy of the CSR, otherwise into the
+   * USM arrays.
    * @return A constant pointer to the column indices.
    */
   const IndexT* getColumnIndices() const {
@@ -325,6 +364,9 @@ public:
 
   /**
    * @brief Returns a pointer to the row offsets of the graph.
+   *
+   * The pointer is host-accessible: for a `device` graph it points into the host copy of the CSR, otherwise into the
+   * USM arrays.
    * @return A pointer to the row offsets.
    */
   OffsetT* getRowOffsets() {
@@ -337,6 +379,9 @@ public:
 
   /**
    * @brief Returns a constant pointer to the row offsets of the graph.
+   *
+   * The pointer is host-accessible: for a `device` graph it points into the host copy of the CSR, otherwise into the
+   * USM arrays.
    * @return A constant pointer to the row offsets.
    */
   const OffsetT* getRowOffsets() const {
@@ -349,6 +394,9 @@ public:
 
   /**
    * @brief Returns a pointer to the non-zero values of the graph.
+   *
+   * The pointer is host-accessible: for a `device` graph it points into the host copy of the CSR, otherwise into the
+   * USM arrays.
    * @return A pointer to the non-zero values.
    */
   ValueT* getValues() {
@@ -361,6 +409,9 @@ public:
 
   /**
    * @brief Returns a constant pointer to the non-zero values of the graph.
+   *
+   * The pointer is host-accessible: for a `device` graph it points into the host copy of the CSR, otherwise into the
+   * USM arrays.
    * @return A constant pointer to the non-zero values.
    */
   const ValueT* getValues() const {

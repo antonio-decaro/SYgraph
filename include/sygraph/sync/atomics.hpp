@@ -7,6 +7,11 @@
 #include <sycl/sycl.hpp>
 
 namespace sygraph {
+/**
+ * @brief Device-side atomic helpers for use inside operator functors and kernels.
+ *
+ * Every helper wraps `sycl::atomic_ref` with relaxed memory order and device scope.
+ */
 namespace sync {
 
 /**
@@ -62,16 +67,15 @@ SYCL_EXTERNAL inline void store(T* ptr, T val) {
 }
 
 /**
- * @brief Computes the minimum of two values atomically.
+ * @brief Atomically sets `*v1` to the minimum of `*v1` and `*v2`.
  *
- * This function takes two pointers to values of type T and returns the minimum
- * of the two values using atomic operations. The atomic operations ensure that
- * the minimum computation is performed safely in a concurrent environment.
+ * `*v2` is read atomically, then `*v1` is updated with an atomic fetch-min. Only `*v1` is modified. Both operations
+ * use relaxed memory order and device scope.
  *
  * @tparam T The type of the values.
- * @param v1 Pointer to the first value.
- * @param v2 Pointer to the second value.
- * @return The minimum of the two values.
+ * @param v1 Pointer to the value to update.
+ * @param v2 Pointer to the candidate value.
+ * @return The value of `*v1` before the operation. The update took effect if the result is greater than `*v2`.
  */
 template<typename T>
 SYCL_EXTERNAL inline T min(T* v1, T* v2) {
@@ -81,21 +85,13 @@ SYCL_EXTERNAL inline T min(T* v1, T* v2) {
 }
 
 /**
- * @brief Performs a compare-and-swap (CAS) operation on the given pointer.
- *
- * This function uses SYCL's atomic_ref to perform a CAS operation, which
- * compares the value at the given pointer with the expected value, and if
- * they are equal, replaces it with the desired value.
- *
- * @tparam T The type of the value pointed to by ptr.
- * @param ptr A pointer to the value to be compared and potentially swapped.
- * @param expected A reference to the value expected to be found at ptr.
- * @param desired The value to be set at ptr if the comparison is successful.
- * @return true if the swap was successful, false otherwise.
- */
-/**
  * @brief Atomically sets `*ptr` to the maximum of its value and `val`.
  *
+ * The operation uses relaxed memory order and device scope.
+ *
+ * @tparam T The type of the value.
+ * @param ptr A pointer to the value to update.
+ * @param val The candidate value.
  * @return The value of `*ptr` before the operation.
  */
 template<typename T>
@@ -104,6 +100,18 @@ SYCL_EXTERNAL inline T max(T* ptr, T val) {
   return ref.fetch_max(val);
 }
 
+/**
+ * @brief Performs an atomic compare-and-swap (CAS) on the given pointer.
+ *
+ * If `*ptr` equals `expected`, it is replaced with `desired`. Otherwise `expected` is updated with the current value
+ * of `*ptr`. The operation uses relaxed memory order and device scope.
+ *
+ * @tparam T The type of the value pointed to by ptr.
+ * @param ptr A pointer to the value to be compared and potentially swapped.
+ * @param expected The value expected at `ptr`; on failure, it receives the value found there.
+ * @param desired The value to store at `ptr` if the comparison succeeds.
+ * @return true if the swap took place, false otherwise.
+ */
 template<typename T>
 SYCL_EXTERNAL inline bool cas(T* ptr, T& expected, T desired) {
   sycl::atomic_ref<T, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(*ptr);

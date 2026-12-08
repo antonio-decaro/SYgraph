@@ -1,0 +1,182 @@
+# Built-in Algorithms {#algorithms}
+
+[TOC]
+
+`sygraph::algorithms` provides ready-to-use implementations of common graph algorithms, built from the operators on
+@ref operators. They are also good starting points for writing your own algorithms.
+
+## Common interface
+
+Every algorithm is a class template on the graph type, used in the same way:
+
+```cpp
+sygraph::algorithms::BFS bfs{G};   // keeps a reference to G; G must outlive bfs
+bfs.init(source);                  // allocates and initialises the device state
+bfs.run();                         // runs on the graph's queue and blocks until done
+auto result = bfs.getDistances();  // copies the result to a host std::vector
+```
+
+- `init(...)` must be called before `run()`, otherwise `run()` throws `std::runtime_error`. Calling `init` again
+  starts over, for example from a new source.
+- `reset()` frees the device state.
+- Getters copy from device memory and block.
+- Class template argument deduction works, so `BFS bfs{G}` needs no template arguments.
+
+| Algorithm | Class | `init` | Result |
+|-----------|-------|--------|--------|
+| Breadth-first search | `BFS` | `init(source)` | Hop distances and parents |
+| Single-source shortest paths | `SSSP` | `init(source)` | Weighted distances |
+| Connected components | `CC` | `init(source)` | Component labels |
+| Betweenness centrality | `BC` | `init(source)` | Single-source dependency scores |
+| Triangle counting | `TC` | `init()` | Number of triangles |
+| PageRank | `PR` | `init(weighted = false)` | Rank of each vertex |
+| K-core decomposition | `KCORE` | `init()` | Core number of each vertex |
+
+## BFS — breadth-first search
+
+```cpp
+sygraph::algorithms::BFS bfs{G};
+bfs.init(source);
+auto details = bfs.run(sygraph::algorithms::bfs_direction::hybrid, /*alpha=*/15.0f, /*beta=*/24.0f);
+
+std::vector<edge_t>   dist    = bfs.getDistances();  // hops from source; G.getVertexCount() + 1 if unreachable
+std::vector<vertex_t> parents = bfs.getParents();    // vertex_t(-1) for the source and unreachable vertices
+```
+
+`run(direction, alpha, beta)` returns a `BFSRunDetails` with the number of `iterations` and the sets of iterations
+that ran as `push_steps` and `pull_steps`.
+
+| `bfs_direction` | Behaviour |
+|-----------------|-----------|
+| `push` (default) | Every level expands the out-edges of the frontier. |
+| `pull` | Every level lets each unvisited vertex look for a parent among its in-neighbours. |
+| `hybrid` | Direction-optimising BFS. Starts with push, switches to pull when the out-degree of the frontier exceeds `unexplored_edges / alpha`, and switches back to push when the frontier holds fewer than `n / beta` vertices. |
+
+Hybrid mode does well on low-diameter, scale-free graphs, where a few middle levels cover most of the graph. The
+`bfs` example uses `alpha = 15` and `beta = 24` by default. For directed graphs, build the graph with
+`props.directed = true` so that pull can traverse the incoming edges.
+
+Single-vertex getters `getDistance(v)` and `getParent(v)` also exist.
+
+## SSSP — single-source shortest paths
+
+```cpp
+sygraph::algorithms::SSSP sssp{G};
+sssp.init(source);
+sssp.run();
+
+auto dist = sssp.getDistances();
+for (size_t v = 0; v < dist.size(); ++v) {
+  if (dist[v] == decltype(sssp)::unreachable()) { /* not reachable */ }
+}
+```
+
+A frontier-based, label-correcting algorithm (parallel Bellman-Ford). Each iteration relaxes the out-edges of the
+vertices whose distance improved, using an atomic minimum, then deduplicates the next frontier with a filter.
+
+- Distances have the graph's weight type. Edge weights should be non-negative.
+- `unreachable()` is `std::numeric_limits<weight_t>::max()`.
+- `getParents()` is not implemented yet, and throws.
+
+## CC — connected components
+
+```cpp
+sygraph::algorithms::CC cc{G};
+cc.init(/*source=*/0);
+cc.run();
+std::vector<vertex_t> labels = cc.getLabels();   // equal labels <=> same component
+```
+
+Label propagation: each vertex starts with its own id as its label, and labels propagate along edges with an atomic
+maximum until no label changes. When it finishes, every vertex is labelled with the **largest vertex id** of its
+component. The algorithm is meant for **undirected** graphs; on a directed graph, labels only flow along edge
+direction. The `source` argument seeds the initial frontier, and does not limit the result to its own component.
+
+## BC — betweenness centrality
+
+```cpp
+sygraph::algorithms::BC bc{G};
+bc.init(source);
+bc.run();
+auto delta = bc.getCentrality();
+```
+
+Brandes' algorithm for one source. A forward BFS sweep counts the shortest paths (σ) and saves the frontier of every
+level. A backward sweep over the saved levels accumulates the dependencies (δ). `getCentrality()` returns, for every
+vertex *v*, the dependency of the source on *v*: the sum, over all targets *t*, of the fraction of shortest
+*source → t* paths that pass through *v*. Shortest paths count hops, and edge weights are ignored.
+
+For exact betweenness centrality, sum the result over all sources. For an approximation, sum it over a random sample of
+sources:
+
+```cpp
+std::vector<double> total(G.getVertexCount(), 0.0);
+for (vertex_t s : sources) {
+  bc.init(s);
+  bc.run();
+  auto d = bc.getCentrality();
+  for (size_t v = 0; v < d.size(); ++v) { total[v] += d[v]; }
+}
+```
+
+The values have type `BC<GraphT>::centrality_t`: the weight type if it is floating point, `float` otherwise.
+
+## TC — triangle counting
+
+```cpp
+sygraph::algorithms::TC tc{G};
+tc.init();
+tc.run();
+size_t triangles = tc.getNumTriangles();
+```
+
+For every edge *(u, v)* with *u < v*, merges the sorted adjacency lists of *u* and *v* and counts their common
+neighbours. The graph must be **undirected**, with each adjacency list sorted, as the readers produce it.
+`getNumTriangles(v)` returns the per-vertex counter, which is not the number of triangles that contain *v*: the sum of
+the counters is three times the triangle count.
+
+## PR — PageRank
+
+```cpp
+sygraph::algorithms::PR pr{G};
+pr.init(/*weighted=*/false);
+auto details = pr.run(sygraph::algorithms::pr_direction::push,
+                      /*damping=*/0.85f, /*epsilon=*/1e-6f, /*max_iter=*/100);
+std::vector<float> ranks = pr.getRanks();   // sums to 1
+```
+
+Power iteration with teleportation. The rank of dangling vertices (no out-edges) is redistributed uniformly. The
+iteration stops when the largest change of any rank (L∞ norm) falls below `epsilon`, or after `max_iter` iterations.
+With `init(true)`, a vertex splits its rank among its out-edges in proportion to their weights, which must be
+non-negative. Otherwise it splits evenly.
+
+| `pr_direction` | Behaviour |
+|----------------|-----------|
+| `push` (default) | Each vertex adds its contribution to its out-neighbours with atomic additions. |
+| `pull` | Each vertex sums the contributions of its in-neighbours (inverse CSR). No atomics. |
+| `hybrid` | Push for power-law graphs (max out-degree > √n). Otherwise push for the first `alpha × max_iter` iterations, then pull. |
+| `probe` | Times one push and one pull iteration, then uses the faster one. |
+
+`PRRunDetails` reports the number of `iterations`, the iterations that ran as `push_steps` and `pull_steps`,
+`power_law_detected` and `max_out_deg`. The `beta` argument of `run` is unused.
+
+## KCORE — k-core decomposition
+
+```cpp
+sygraph::algorithms::KCORE kcore{G};
+kcore.init();
+auto details = kcore.run();                      // details.max_core is the degeneracy
+std::vector<edge_t> cores = kcore.getCoreNumbers();
+```
+
+Peeling: for *k* = 1, 2, …, repeatedly removes the vertices of degree ≤ *k*, assigns them core number *k*, and
+decrements the degrees of their neighbours. The graph should be **undirected**. Only `kcore_direction::push` is
+implemented: the `pull` variant is a stub that never decrements the neighbours' degrees, so its core numbers are
+wrong.
+
+## Choosing parameters
+
+- Algorithms use `workgroup_mapped` load balancing and `mlb` frontiers internally, which work well on most graphs.
+- The graph's memory space (`device`, `shared`, `host`) has the biggest effect on performance after the algorithm
+  itself: keep graphs in `device` memory when they fit.
+- Build with `SYGRAPH_ENABLE_PROFILING=ON` for a per-kernel breakdown of an algorithm's run (see @ref configuration).

@@ -23,19 +23,23 @@ namespace formats {
  * the Coordinate (COO) format, which stores the row indices, column indices,
  * and non-zero values of the matrix.
  *
- * @tparam ValueT The type of the non-zero values.
- * @tparam IndexT The type of the row and column indices.
- * @tparam OffsetT The type of the row offsets.
+ * For a graph, entry `i` is the edge `row_indices[i] -> column_indices[i]` with weight `values[i]`. Convert it to
+ * CSR with io::csr::fromCOO() before building a device graph.
+ *
+ * @tparam ValueT The type of the non-zero values (edge weights).
+ * @tparam IndexT The type of the row and column indices (vertex ids).
+ * @tparam OffsetT The offset type of the CSR this matrix converts to.
  *
  * @note The class assumes that the input vectors for row indices, column indices,
  * and non-zero values are of the same length.
  *
- * @section Example
+ * Example: the undirected edge 0-1 and the directed edge 1-2.
  * @code
- * std::vector<int> row_indices = {0, 1, 2};
- * std::vector<int> column_indices = {0, 1, 2};
- * std::vector<double> values = {1.0, 2.0, 3.0};
- * COO<int, int, double> coo_matrix(row_indices, column_indices, values);
+ * std::vector<unsigned> row_indices = {0, 1, 1};
+ * std::vector<unsigned> column_indices = {1, 0, 2};
+ * std::vector<float> values = {1.0f, 1.0f, 2.0f};
+ * sygraph::formats::COO<float, unsigned, unsigned> coo(row_indices, column_indices, values);
+ * auto csr = sygraph::io::csr::fromCOO(coo);
  * @endcode
  */
 template<typename ValueT, typename IndexT = types::index_t, typename OffsetT = types::offset_t>
@@ -155,6 +159,7 @@ public:
    */
   size_t getNumNodes() const { return _num_nodes; }
 
+  /// @brief Sets the number of vertices, e.g. to add trailing isolated vertices.
   void setNumNodes(size_t num_nodes) { _num_nodes = num_nodes; }
 
 private:
