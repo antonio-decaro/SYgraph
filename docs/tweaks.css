@@ -1,23 +1,37 @@
+/* SYgraph overrides on top of doxygen-awesome-css. */
+
+html {
+  /* Accent color taken from the logo's blue nodes. */
+  --primary-color: #2f80ed;
+  --primary-dark-color: #1c5fc0;
+  --primary-light-color: #6fa8f5;
+  --side-nav-fixed-width: 300px;
+}
+
+html.dark-mode {
+  --primary-color: #6fa8f5;
+  --primary-dark-color: #9cc3f8;
+  --primary-light-color: #2f80ed;
+}
+
+/* The logo already spells out the project name. */
 #projectname {
   display: none;
 }
 
 #projectlogo img {
-  margin: 1em;
+  max-height: 64px;
+  width: auto;
+}
+
+/* The logo has dark text; give it a light backdrop in dark mode. */
+html.dark-mode #projectlogo img {
+  background: #f5f7fa;
+  border-radius: 8px;
+  padding: 4px 8px;
 }
 
 #projectbrief {
-  font-style: italic;
-  font-weight: bold;
-  text-align: center;
-  color: gray;
-  margin-left: 1em;
-  text-decoration: underline;
-  /* border-radius: 50%;
-  width: 600px;
-  height: 100px;
-  background-color: lightgray; */
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  font-size: 0.85em;
+  color: var(--page-secondary-foreground-color);
 }

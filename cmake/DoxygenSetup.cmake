@@ -46,12 +46,13 @@ function(sygraph_resolve_doxygen out_executable)
     endif()
   endif()
 
-  if (NOT EXISTS "${_extract_dir}/bin/doxygen")
+  # The release archive wraps everything in a doxygen-<version>/ folder.
+  set(_downloaded_doxygen "${_extract_dir}/doxygen-${_doxygen_version}/bin/doxygen")
+  if (NOT EXISTS "${_downloaded_doxygen}")
     file(MAKE_DIRECTORY "${_extract_dir}")
     file(ARCHIVE_EXTRACT INPUT "${_archive_path}" DESTINATION "${_extract_dir}")
   endif()
 
-  set(_downloaded_doxygen "${_extract_dir}/bin/doxygen")
   if (NOT EXISTS "${_downloaded_doxygen}")
     message(FATAL_ERROR
       "Downloaded Doxygen archive did not contain the expected executable at ${_downloaded_doxygen}. "
@@ -72,8 +73,51 @@ if (SYGRAPH_DOCS)
   set(DOXYGEN_OUT ${CMAKE_BINARY_DIR}/Doxyfile)
   
   set(DOXYGEN_INPUT_FILES "${CMAKE_SOURCE_DIR}/include/ ${CMAKE_SOURCE_DIR}/docs/index.md")
-  set(DOXYGEN_EXTRA_STYLE "${CMAKE_SOURCE_DIR}/docs/tweaks.css")
   set(DOXYGEN_LOGO_PATH "${CMAKE_SOURCE_DIR}/docs/logo.png")
+
+  # doxygen-awesome-css theme (sidebar-only variant with dark mode toggle).
+  set(_awesome_dir "${CMAKE_SOURCE_DIR}/docs/doxygen-awesome")
+  set(DOXYGEN_EXTRA_STYLE
+      "${_awesome_dir}/doxygen-awesome.css \
+${_awesome_dir}/doxygen-awesome-sidebar-only.css \
+${_awesome_dir}/doxygen-awesome-sidebar-only-darkmode-toggle.css \
+${CMAKE_SOURCE_DIR}/docs/tweaks.css")
+  set(_awesome_scripts
+      doxygen-awesome-darkmode-toggle.js
+      doxygen-awesome-fragment-copy-button.js
+      doxygen-awesome-interactive-toc.js
+      doxygen-awesome-paragraph-link.js)
+  set(DOXYGEN_EXTRA_FILES "")
+  set(_awesome_script_tags "")
+  foreach(_script IN LISTS _awesome_scripts)
+    string(APPEND DOXYGEN_EXTRA_FILES "${_awesome_dir}/${_script} ")
+    string(APPEND _awesome_script_tags
+           "<script type=\"text/javascript\" src=\"$relpath^${_script}\"></script>\n")
+  endforeach()
+  string(APPEND _awesome_script_tags
+         "<script type=\"text/javascript\">\n"
+         "  DoxygenAwesomeDarkModeToggle.init()\n"
+         "  DoxygenAwesomeFragmentCopyButton.init()\n"
+         "  DoxygenAwesomeInteractiveToc.init()\n"
+         "  DoxygenAwesomeParagraphLink.init()\n"
+         "</script>\n")
+
+  # The theme's scripts must be loaded from the HTML header. Start from the default header of the
+  # Doxygen actually in use, so the template always matches its version, and inject the scripts.
+  set(_default_header_dir "${CMAKE_BINARY_DIR}/doxygen-header")
+  file(MAKE_DIRECTORY "${_default_header_dir}")
+  execute_process(
+    COMMAND "${SYGRAPH_DOXYGEN_EXECUTABLE}" -w html header.html footer.html style.css
+    WORKING_DIRECTORY "${_default_header_dir}"
+    RESULT_VARIABLE _header_result
+    OUTPUT_QUIET ERROR_QUIET)
+  if (NOT _header_result EQUAL 0 OR NOT EXISTS "${_default_header_dir}/header.html")
+    message(FATAL_ERROR "Failed to generate the default Doxygen HTML header with ${SYGRAPH_DOXYGEN_EXECUTABLE}.")
+  endif()
+  file(READ "${_default_header_dir}/header.html" _header)
+  string(REPLACE "</head>" "${_awesome_script_tags}</head>" _header "${_header}")
+  set(DOXYGEN_HTML_HEADER "${CMAKE_BINARY_DIR}/doxygen-header.html")
+  file(WRITE "${DOXYGEN_HTML_HEADER}" "${_header}")
 
   file(COPY ${DOXYGEN_LOGO_PATH} DESTINATION ${CMAKE_BINARY_DIR}/docs)
 
