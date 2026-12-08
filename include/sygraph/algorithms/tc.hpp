@@ -48,6 +48,22 @@ struct TCInstance {
 } // namespace detail
 
 
+/**
+ * @brief Triangle Counting (TC).
+ *
+ * For every edge (u, v) with u < v, merges the sorted adjacency lists of u and v and counts their common neighbours.
+ * The graph must be undirected (every edge stored in both directions) with sorted adjacency lists, as the readers
+ * produce them.
+ *
+ * @code
+ * sygraph::algorithms::TC tc{G};
+ * tc.init();
+ * tc.run();
+ * size_t triangles = tc.getNumTriangles();
+ * @endcode
+ *
+ * @tparam GraphType The type of the graph on which the algorithm will be executed.
+ */
 template<typename GraphType>
 class TC {
   using vertex_t = typename GraphType::vertex_t;
@@ -55,15 +71,24 @@ class TC {
   using weight_t = typename GraphType::weight_t;
 
 public:
+  /**
+   * @brief Constructs a TC object.
+   * @param g The graph to analyse. It must outlive this object.
+   */
   TC(GraphType& g) : _g(g) {};
 
-
+  /// @brief Allocates the per-vertex counters and sets them to zero.
   void init() { _instance = std::make_unique<detail::TCInstance<GraphType>>(_g); }
 
 
+  /// @brief Frees the device state.
   void reset() { _instance.reset(); }
 
-
+  /**
+   * @brief Counts the triangles. Blocks until it completes.
+   * @tparam EnableProfiling Unused; profiling is controlled by the `ENABLE_PROFILING` macro.
+   * @throws std::runtime_error if the TC instance is not initialized.
+   */
   template<bool EnableProfiling = false>
   void run() {
     if (!_instance) { throw std::runtime_error("TC instance not initialized"); }
@@ -112,6 +137,12 @@ public:
 #endif
   }
 
+  /**
+   * @brief Returns the per-vertex counter of `v`.
+   *
+   * This is not the number of triangles containing `v`: a triangle a < b < c is counted twice at `a` and once at `b`.
+   * The counters sum to three times the number of triangles.
+   */
   size_t getNumTriangles(vertex_t v) const {
     if (!_instance) { throw std::runtime_error("TC instance not initialized"); }
     uint32_t count;
@@ -119,6 +150,7 @@ public:
     return count;
   }
 
+  /// @brief Returns the number of triangles in the graph.
   size_t getNumTriangles() const {
     if (!_instance) { throw std::runtime_error("TC instance not initialized"); }
 

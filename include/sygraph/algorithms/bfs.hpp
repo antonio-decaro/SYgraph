@@ -24,14 +24,29 @@
  * The sygraph namespace contains classes and functions for graph algorithms and data structures.
  */
 namespace sygraph {
+/**
+ * @brief Ready-to-use graph algorithms built on the operators.
+ *
+ * Every algorithm is used as: construct with the graph, `init(...)`, `run(...)`, then read the results with the getters.
+ */
 namespace algorithms {
 
-enum class bfs_direction { push, pull, hybrid };
+/**
+ * @brief Traversal strategy of BFS::run().
+ */
+enum class bfs_direction {
+  push,   /**< Every level expands the out-edges of the frontier. */
+  pull,   /**< Every level lets each unvisited vertex search its in-neighbours for a parent. */
+  hybrid, /**< Direction-optimising: switches between push and pull with the `alpha` and `beta` heuristics. */
+};
 
+/**
+ * @brief Statistics of a BFS::run().
+ */
 struct BFSRunDetails {
-  size_t iterations = 0;
-  std::set<size_t> push_steps;
-  std::set<size_t> pull_steps;
+  size_t iterations = 0;       ///< Number of levels processed.
+  std::set<size_t> push_steps; ///< Levels processed with a push advance.
+  std::set<size_t> pull_steps; ///< Levels processed with a pull advance.
 };
 
 namespace detail {
@@ -125,29 +140,34 @@ class BFS {
 public:
   /**
    * @brief Constructs a BFS object.
+   * @param g The graph to search. It must outlive this object.
    */
   BFS(GraphType& g) : _g(g) {};
 
   /**
-   * @brief Initializes the BFS algorithm with the given graph and source vertex.
+   * @brief Allocates and initializes the device state for a search from `source`.
    *
-   * @param G The graph on which the BFS algorithm will be performed.
+   * Call it again to start a new search.
+   *
    * @param source The source vertex for the BFS algorithm.
    */
   void init(vertex_t source) { _instance = std::make_unique<detail::BFSInstance<GraphType>>(_g, source); }
 
   /**
-   * @brief Resets the BFS algorithm.
+   * @brief Frees the device state.
    */
   void reset() { _instance.reset(); }
 
   /**
    * @brief Runs the BFS algorithm.
    *
+   * Blocks until the search completes.
+   *
    * @param direction The direction of the BFS traversal (push, pull, or hybrid).
-   * @param alpha The alpha parameter for the hybrid BFS heuristic. Used to switch from push to pull.
-   * @param beta The beta parameter for the hybrid BFS heuristic. Used to switch from pull to push.
-   * @tparam EnableProfiling A boolean flag to enable profiling.
+   * @param alpha Hybrid only: switch from push to pull when the out-degree of the frontier exceeds
+   *              `unexplored_edges / alpha`.
+   * @param beta Hybrid only: switch from pull back to push when the frontier holds fewer than `n / beta` vertices.
+   * @return The number of levels, and which levels ran as push or pull.
    * @throws std::runtime_error if the BFS instance is not initialized.
    */
   BFSRunDetails run(bfs_direction direction = bfs_direction::push, float alpha = 1.0f, float beta = 1.0f) {
@@ -241,10 +261,10 @@ public:
   }
 
   /**
-   * @brief Returns the distances from the source vertex to a vertex in the graph.
+   * @brief Returns the hop distance from the source to a vertex.
    *
    * @param vertex The vertex for which to get the distance.
-   * @return A pointer to the array of distances.
+   * @return The number of hops, or `getVertexCount() + 1` if the vertex was not reached.
    */
   edge_t getDistance(size_t vertex) const {
     edge_t distance;
@@ -253,9 +273,9 @@ public:
   }
 
   /**
-   * @brief Returns the distances from the source vertex to all vertices in the graph.
+   * @brief Returns the hop distances from the source to all vertices.
    *
-   * @return A vector of distances.
+   * @return A vector of distances; unreached vertices hold `getVertexCount() + 1`.
    */
   std::vector<edge_t> getDistances() const {
     std::vector<edge_t> distances(_instance->G.getVertexCount());
@@ -265,10 +285,10 @@ public:
   }
 
   /**
-   * @brief Returns the parent vertices for a vertex in the graph.
+   * @brief Returns the parent of a vertex in the BFS tree.
    *
-   * @param vertex The vertex for which to get the parent vertices.
-   * @return A pointer to the array of parent vertices.
+   * @param vertex The vertex for which to get the parent.
+   * @return A neighbour one level closer to the source, or `vertex_t(-1)` for the source and unreached vertices.
    */
   vertex_t getParent(size_t vertex) const {
     vertex_t parent;

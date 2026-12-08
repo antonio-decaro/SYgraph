@@ -18,6 +18,9 @@
 
 namespace sygraph {
 namespace io {
+/**
+ * @brief Readers that produce a formats::COO.
+ */
 namespace coo {
 
 /**

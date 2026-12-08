@@ -7,9 +7,19 @@
 #include <sycl/sycl.hpp>
 
 namespace sygraph {
+/**
+ * @brief Memory management: where graph data is allocated.
+ */
 namespace memory {
 
-enum class space { host, device, shared };
+/**
+ * @brief The USM memory space in which an object is allocated.
+ */
+enum class space {
+  host,   /**< `sycl::malloc_host`: host memory, accessible from the device. Slow on the device. */
+  device, /**< `sycl::malloc_device`: device memory. The fastest choice for graphs. */
+  shared, /**< `sycl::malloc_shared`: migrates between host and device on demand. */
+};
 
 namespace detail {
 

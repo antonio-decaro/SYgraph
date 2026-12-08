@@ -17,14 +17,18 @@
 
 namespace sygraph {
 namespace operators {
+/**
+ * @brief The intersection operator: intersects frontiers.
+ */
 namespace intersection {
 
 /**
- * @brief Executes the intersection operation on two input frontiers and stores the result in the output frontier.
+ * @brief Computes the intersection of two frontiers into an output frontier.
  *
- * This function performs the intersection of two input frontiers (`in1` and `in2`) and stores the result in the output
- * frontier (`out`). The operation is executed using a provided functor (`functor`). The function supports different
- * types of frontiers, and currently, it only supports the bitmap frontier type.
+ * Clears `out`, then sets it to `in1 ∩ in2`. Only the deprecated `bitmap` frontier is supported, and `functor` is
+ * currently not called. With `mlb` frontiers, use `out.clear(); out.merge(in1); out.intersect(in2);`. To intersect
+ * adjacency lists (e.g. for triangle counting), call `getIntersectionCount()` on the device graph view inside an
+ * advance functor.
  *
  * @tparam GraphT The type of the graph.
  * @tparam T The type of the elements in the frontiers.
@@ -35,7 +39,7 @@ namespace intersection {
  * @param in1 The first input frontier.
  * @param in2 The second input frontier.
  * @param out The output frontier where the result of the intersection is stored.
- * @param functor The functor used to perform the intersection operation.
+ * @param functor Reserved; currently not called.
  *
  * @return An event representing the execution of the intersection operation.
  *

@@ -27,8 +27,22 @@ inline size_t& numVisitedEdges() {
 
 } // namespace detail
 
+/**
+ * @brief Collects the kernel events of a run and reports their execution times.
+ *
+ * Available only when `ENABLE_PROFILING` is defined (CMake option `SYGRAPH_ENABLE_PROFILING=ON`). Operators and
+ * algorithms then record their kernels automatically. The events' queue must be created with
+ * `sycl::property::queue::enable_profiling()`.
+ *
+ * @note Call clear() before the program exits: the recorded events must be released while the SYCL runtime is alive.
+ */
 class Profiler {
 public:
+  /**
+   * @brief Records an event under a tag. Events with the same tag are summed in the report.
+   * @param event The event to record.
+   * @param tag The group the event belongs to; "default" if empty.
+   */
   static void addEvent(sygraph::Event event, std::string tag = "") {
     if (tag.empty()) { tag = "default"; }
     auto& events = detail::events();
@@ -36,14 +50,20 @@ public:
     events[tag].push_back(event);
   }
 
+  /// @brief Adds to the number of edges visited, used to compute the throughput in MTEPS.
   static void addVisitedEdges(size_t visited_edges) { detail::numVisitedEdges() += visited_edges; }
 
+  /// @brief Releases the recorded events and resets the visited-edge count.
   static void clear() {
     auto empty_events = std::unordered_map<std::string, std::vector<sygraph::Event>>();
     detail::events().swap(empty_events);
     detail::numVisitedEdges() = 0;
   }
 
+  /**
+   * @brief Prints the total time of every tag, the total GPU time and the edge throughput to `std::cout`.
+   * @param detailed If true, also prints the time of every recorded event.
+   */
   static void print(bool detailed = false) {
     double total_ms = 0.0;
     for (auto& [tag, events] : detail::events()) {

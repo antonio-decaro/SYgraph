@@ -26,10 +26,10 @@ namespace sygraph {
 namespace algorithms {
 namespace detail {
 /**
- * @brief Represents an instance of the Breadth-First Search (CC) algorithm on a graph.
+ * @brief Device state of a Connected Components (CC) run.
  *
- * The CCInstance struct encapsulates the necessary data and operations for performing the CC algorithm on a graph.
- * It stores the graph, the source vertex, and arrays for distances and parents.
+ * The CCInstance struct encapsulates the necessary data for performing the CC algorithm on a graph.
+ * It stores the graph, the source vertex, and the array of component labels.
  */
 template<typename GraphType>
 struct CCInstance {
@@ -62,11 +62,18 @@ struct CCInstance {
 } // namespace detail
 
 /**
- * @brief Represents the Breadth-First Search (CC) algorithm.
+ * @brief Connected Components (CC) by label propagation.
  *
- * The CC algorithm is used to traverse or search a graph in a breadthward motion,
- * starting from a given source vertex. It visits all the vertices at the same level
- * before moving to the next level.
+ * Every vertex starts with its own id as its label. Labels propagate along the edges with an atomic maximum until no
+ * label changes, so every vertex ends up labelled with the largest vertex id of its component. Meant for undirected
+ * graphs: on a directed graph, labels only flow along the edge direction.
+ *
+ * @code
+ * sygraph::algorithms::CC cc{G};
+ * cc.init(0);
+ * cc.run();
+ * auto labels = cc.getLabels();
+ * @endcode
  *
  * @tparam GraphType The type of the graph on which the CC algorithm will be performed.
  */
@@ -78,26 +85,27 @@ class CC {
 public:
   /**
    * @brief Constructs a CC object.
+   * @param g The graph to analyse. It must outlive this object.
    */
   CC(GraphType& g) : _g(g) {};
 
   /**
-   * @brief Initializes the CC algorithm with the given graph and source vertex.
+   * @brief Allocates and initializes the device state.
    *
-   * @param G The graph on which the CC algorithm will be performed.
-   * @param source The source vertex for the CC algorithm.
+   * @param source Seeds the initial frontier. Every vertex takes part in the propagation, so the result does not depend
+   *               on it.
    */
   void init(vertex_t source) { _instance = std::make_unique<detail::CCInstance<GraphType>>(_g, source); }
 
   /**
-   * @brief Resets the CC algorithm.
+   * @brief Frees the device state.
    */
   void reset() { _instance.reset(); }
 
   /**
-   * @brief Runs the CC algorithm.
+   * @brief Runs the CC algorithm. Blocks until it completes.
    *
-   * @tparam EnableProfiling A boolean flag to enable profiling.
+   * @tparam EnableProfiling Unused; profiling is controlled by the `ENABLE_PROFILING` macro.
    * @throws std::runtime_error if the CC instance is not initialized.
    */
   template<bool EnableProfiling = false>

@@ -21,7 +21,13 @@
 #include <sygraph/io/matrix_market.hpp>
 
 namespace sygraph {
+/**
+ * @brief Graph input and output.
+ */
 namespace io {
+/**
+ * @brief Readers and writers that produce or consume a formats::CSR.
+ */
 namespace csr {
 namespace detail {
 namespace binary {
@@ -32,15 +38,15 @@ static constexpr uint8_t weighted_mask = 0x2;
 } // namespace detail
 
 /**
- * @brief Converts a matrix in CSR format to a CSR object.
+ * @brief Reads a dense adjacency matrix and converts it to a CSR object.
  *
- * This function reads a matrix in CSR format from a given input stream and converts it into a CSR object.
- * The CSR object contains the row offsets, column indices, and non-zero values of the matrix.
+ * The input holds the number of rows n, followed by the n x n matrix in row-major order. Every non-zero entry becomes
+ * an edge. Meant for small test graphs.
  *
  * @tparam ValueT The value type of the matrix elements.
  * @tparam IndexT The index type used for column indices.
  * @tparam OffsetT The offset type used for row offsets.
- * @param iss The input stream containing the matrix in CSR format.
+ * @param iss The input stream containing the dense matrix.
  * @return The CSR object representing the matrix.
  */
 template<typename ValueT, typename IndexT, typename OffsetT>
@@ -80,11 +86,15 @@ sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMatrix(std::istream& iss) {
  * If the matrix is symmetric, both (row, col) and (col, row) entries are stored for each non-diagonal entry.
  * The entries of each row are sorted by column. Comment lines and blank lines are skipped.
  *
+ * Supported fields are `real` (needs a floating-point `ValueT`), `integer` (needs an integral `ValueT`) and `pattern`
+ * (every value is 1).
+ *
  * @tparam ValueT Type of the non-zero values in the matrix.
- * @tparam IndexT Type of the indices (default is int).
- * @tparam OffsetT Type of the offsets (default is int).
+ * @tparam IndexT Type of the indices.
+ * @tparam OffsetT Type of the offsets.
  *
  * @param iss Input stream containing the Matrix Market data.
+ * @param properties If not null, receives `directed = !symmetric` and `weighted = !pattern`.
  * @return CSR<ValueT, IndexT, OffsetT> An instance of the CSR class containing the matrix data in CSR format.
  *
  * @throws std::runtime_error if the banner is missing or invalid, the format, field or symmetry is unsupported, the
@@ -183,17 +193,19 @@ sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMM(std::istream& iss, sygraph
  * matrix format. The function only supports `coordinate` format and `general` or `symmetric` symmetry.
  * If the matrix is symmetric, both (row, col) and (col, row) entries are stored for each non-diagonal entry.
  *
+ * See the stream overload for the supported formats.
+ *
  * @tparam ValueT Type of the non-zero values in the matrix.
- * @tparam IndexT Type of the indices (default is int).
- * @tparam OffsetT Type of the offsets (default is int).
+ * @tparam IndexT Type of the indices.
+ * @tparam OffsetT Type of the offsets.
  *
  * @param filename Name of the file containing the Matrix Market data.
+ * @param properties If not null, receives `directed = !symmetric` and `weighted = !pattern`.
  * @return CSR<ValueT, IndexT, OffsetT> An instance of the CSR class containing the matrix data in CSR format.
  *
- * @throws std::runtime_error if the Matrix Market format or symmetry type is unsupported.
-
- * @note The function expects the input to be in Matrix Market coordinate format.
- *       It does not support array format or field types other than real numbers.
+ * @throws std::runtime_error if the file cannot be opened, or for the same reasons as the stream overload.
+ * @note The function expects the input to be in Matrix Market coordinate format; the array format and the `complex`
+ *       field are not supported.
  */
 template<typename ValueT, typename IndexT, typename OffsetT>
 sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMM(const std::string& filename, sygraph::graph::Properties* properties = nullptr) {
@@ -204,16 +216,16 @@ sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMM(const std::string& filenam
 }
 
 /**
- * @brief Converts a matrix in CSR format from a file to a CSR object.
+ * @brief Reads a matrix in CSR text format from a stream.
  *
- * This function reads a matrix in CSR format from a given file and converts it into a CSR object.
+ * This function reads a matrix in CSR format from a given input stream and converts it into a CSR object.
  * The input holds the number of rows n, the n + 1 row offsets, then the column indices and the values of the
  * non-zero entries (as many as the last row offset).
  *
  * @tparam ValueT The value type of the matrix elements.
  * @tparam IndexT The index type used for column indices.
  * @tparam OffsetT The offset type used for row offsets.
- * @param fname The name of the file containing the matrix in CSR format.
+ * @param iss The input stream containing the matrix in CSR text format.
  * @return The CSR object representing the matrix.
  * @throws std::runtime_error if the input ends early or a value cannot be parsed.
  */
@@ -306,7 +318,10 @@ sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromCOO(const sygraph::formats::C
  * @tparam IndexT The type of the column indices in the CSR matrix.
  * @tparam OffsetT The type of the row offsets in the CSR matrix.
  * @param csr The CSR matrix to be serialized.
- * @param oss The output stream to which the CSR matrix will be written.
+ * @param oss The output stream to which the CSR matrix will be written. Open it in binary mode.
+ * @param properties Stored in the file header, and returned by fromBinary().
+ *
+ * The arrays are written with the sizes of the template types: read the file back with the same types.
  *
  * @throws std::runtime_error If the output stream is not in a good state.
  */
@@ -355,7 +370,9 @@ void toBinary(const sygraph::formats::CSR<ValueT, IndexT, OffsetT>& csr,
  * @tparam ValueT The type of the values in the CSR matrix.
  * @tparam IndexT The type of the column indices in the CSR matrix.
  * @tparam OffsetT The type of the row pointers in the CSR matrix.
- * @param iss The input stream to read the binary data from.
+ * @param iss The input stream to read the binary data from. Open it in binary mode.
+ * @param properties If not null, receives the properties stored in the file header. Files written by older versions,
+ * without a header, are reported as directed and weighted.
  * @return A CSR matrix containing the data read from the input stream.
  * @throws std::runtime_error If the input stream is not valid, the data ends early, or the row offsets are inconsistent
  * with the number of non-zero entries.

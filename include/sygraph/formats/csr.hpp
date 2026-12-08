@@ -18,16 +18,19 @@ namespace formats {
  * @class CSR
  * @brief Compressed Sparse Row (CSR) matrix format.
  *
- * This class represents a sparse matrix in CSR format, which is efficient for matrix-vector multiplication.
+ * This class represents a sparse matrix in CSR format, on the host. It is the input of graph::build::fromCSR(): row
+ * `v` holds the out-edges of vertex `v`.
  *
- * @tparam ValueT Type of the non-zero values in the matrix.
+ * @tparam ValueT Type of the non-zero values in the matrix (edge weights).
  * @tparam IndexT Type of the indices (default is types::index_t).
- * @tparam OffsetT Type of the offsets (default is types::offset_t).
+ * @tparam OffsetT Type of the offsets (default is types::offset_t). To build a device graph, use the same type as
+ * `IndexT`.
  *
  * The CSR format stores the matrix in three separate arrays:
- * - _row_offsets: Array of size (n_rows + 1) that stores the starting index of each row in the _column_indices and _nnz_values arrays.
- * - _column_indices: Array that stores the column indices of the non-zero values.
- * - _nnz_values: Array that stores the non-zero values of the matrix.
+ * - row offsets: array of size (n_rows + 1); the entries of row `v` are at positions `[row_offsets[v], row_offsets[v+1])`
+ *   of the other two arrays;
+ * - column indices: the column (destination vertex) of each non-zero value;
+ * - values: the non-zero values (edge weights).
  */
 template<typename ValueT, typename IndexT = types::index_t, typename OffsetT = types::offset_t>
 class CSR {
@@ -72,10 +75,9 @@ public:
 
   // Getters
   /**
-   * @brief Get the size of the row offsets.
+   * @brief Returns the number of rows (vertices).
    *
-   * This function returns the size of the row offsets array,
-   * which is the number of rows in the CSR (Compressed Sparse Row) format matrix.
+   * The row offsets array has one more element than the number of rows.
    *
    * @return IndexT The size of the row offsets array minus one.
    */
@@ -107,7 +109,7 @@ public:
    * This function returns a reference to the vector containing the row offsets.
    * The row offsets vector indicates the starting index of each row in the values array.
    *
-   * @return std::vector<OffsetT>& A constant reference to the vector of row offsets.
+   * @return std::vector<OffsetT>& A reference to the vector of row offsets.
    */
   std::vector<OffsetT>& getRowOffsets() { return _row_offsets; }
 

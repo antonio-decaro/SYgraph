@@ -26,11 +26,20 @@
 namespace sygraph{
 namespace algorithms {
 
-enum class kcore_direction { push, pull };
+/**
+ * @brief Traversal strategy of KCORE::run().
+ */
+enum class kcore_direction {
+  push, /**< Removed vertices decrement the degrees of their neighbours. */
+  pull, /**< Not implemented yet: neighbour degrees are never decremented, so the core numbers are wrong. */
+};
 
+/**
+ * @brief Statistics of a KCORE::run().
+ */
 struct KCORERunDetails {
-  size_t iterations = 0;
-  int max_core = 0;
+  size_t iterations = 0; ///< Number of peeling iterations.
+  int max_core = 0;      ///< The largest core number (the degeneracy of the graph).
 };
 
 namespace detail {
@@ -86,7 +95,16 @@ struct KCOREInstance {
 /**
  * @brief Represents the K-Core Decomposition algorithm.
  * 
- * The K-Core algorithm iteratively peels the graph layer by layer, assigning a core number to each vertex.
+ * The K-Core algorithm iteratively peels the graph layer by layer, assigning a core number to each vertex: for
+ * k = 1, 2, ..., it repeatedly removes the vertices of degree at most k, assigns them core number k, and decrements
+ * the degrees of their neighbours. The graph should be undirected.
+ *
+ * @code
+ * sygraph::algorithms::KCORE kcore{G};
+ * kcore.init();
+ * auto details = kcore.run();
+ * auto cores = kcore.getCoreNumbers();
+ * @endcode
  * 
  * @tparam GraphType The type of the graph on which the algorithm will be performed.
  */
@@ -98,26 +116,27 @@ class KCORE {
 public:
   /**
    * @brief Constructs a KCORE object.
+   * @param g The graph to decompose. It must outlive this object.
    */
   KCORE(GraphType &g) : _g(g) {};
 
   /**
-   * @brief Initializes the KCORE algorithm with the given graph and source vertex.
-   * 
-   * @param G The graph on which the KCORE algorithm will be performed.
+   * @brief Allocates and initializes the device state.
    */
   void init() { _instance = std::make_unique<detail::KCOREInstance<GraphType>>(_g); }
 
   /**
-   * @brief Resets the KCORE algorithm.
+   * @brief Frees the device state.
    */
   void reset() { _instance.reset(); }
 
   /**
    * @brief Runs the KCORE algorithm.
    * 
-   * @param direction The direction of the KCORE traversal (push, pull, or hybrid).
-   * @tparam EnableProfiling A boolean flag to enable profiling.
+   * Blocks until it completes.
+   *
+   * @param direction The traversal direction. Only `kcore_direction::push` is implemented.
+   * @return The number of iterations and the largest core number.
    * @throws std::runtime_error if the KCORE instance is not initialized.
    */
   KCORERunDetails run(kcore_direction direction = kcore_direction::push) {
@@ -294,7 +313,7 @@ sygraph::Profiler::addEvent(e_maxcore, "e_maxcore");
   }
 
   /**
-   * @brief Returns the the core number of a vertex.
+   * @brief Returns the core number of a vertex.
    * 
    * @param vertex The vertex for which to get the core number.
    * @return A core number.

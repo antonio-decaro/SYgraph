@@ -72,7 +72,10 @@ if (SYGRAPH_DOCS)
   set(DOXYGEN_IN ${CMAKE_SOURCE_DIR}/docs/Doxyfile)
   set(DOXYGEN_OUT ${CMAKE_BINARY_DIR}/Doxyfile)
   
-  set(DOXYGEN_INPUT_FILES "${CMAKE_SOURCE_DIR}/include/ ${CMAKE_SOURCE_DIR}/docs/index.md")
+  # The main page, the user guide pages (docs/pages/*.md) and the API reference generated from the headers.
+  set(DOXYGEN_INPUT_FILES "${CMAKE_SOURCE_DIR}/docs/index.md ${CMAKE_SOURCE_DIR}/docs/pages/ ${CMAKE_SOURCE_DIR}/include/")
+  # Absolute path: Doxygen runs from the build directory, where a bare "index.md" is not found.
+  set(DOXYGEN_MAINPAGE "${CMAKE_SOURCE_DIR}/docs/index.md")
   set(DOXYGEN_LOGO_PATH "${CMAKE_SOURCE_DIR}/docs/logo.png")
 
   # doxygen-awesome-css theme (sidebar-only variant with dark mode toggle).

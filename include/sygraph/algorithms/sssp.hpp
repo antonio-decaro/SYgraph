@@ -94,7 +94,16 @@ struct SSSPInstance {
  * @class SSSP
  * @brief Single Source Shortest Path (SSSP) algorithm implementation for a given graph type.
  *
- * This class provides methods to initialize, run, and retrieve results of the SSSP algorithm.
+ * A frontier-based, label-correcting algorithm (parallel Bellman-Ford): each iteration relaxes the out-edges of the
+ * vertices whose distance improved. Edge weights should be non-negative. Distances have the graph's weight type;
+ * unreachable vertices hold unreachable().
+ *
+ * @code
+ * sygraph::algorithms::SSSP sssp{G};
+ * sssp.init(source);
+ * sssp.run();
+ * auto dist = sssp.getDistances();
+ * @endcode
  *
  * @tparam GraphType The type of the graph on which the SSSP algorithm will be executed.
  */
@@ -108,7 +117,7 @@ public:
   /**
    * @brief Constructor to initialize the SSSP algorithm with a given graph.
    *
-   * @param g Reference to the graph on which the SSSP algorithm will be executed.
+   * @param g Reference to the graph on which the SSSP algorithm will be executed. It must outlive this object.
    */
   SSSP(GraphType& g) : _g(g) {};
 
@@ -144,11 +153,14 @@ public:
    * The function performs the following steps:
    * 1. Initializes the in_frontier with the source vertex.
    * 2. Iteratively processes the graph until the in_frontier is empty:
-   *    a. Advances the frontier by exploring neighboring vertices and updating distances.
-   *    b. Filters the out_frontier to remove already visited vertices.
+   *    a. Advances the frontier, relaxing the out-edges with an atomic minimum; vertices whose distance improved
+   *       enter the out_frontier.
+   *    b. Filters the out_frontier into the in_frontier, keeping each vertex once per iteration.
    *    c. Clears the out_frontier and increments the iteration counter.
    *
    * Profiling events are recorded if ENABLE_PROFILING is defined.
+   *
+   * @tparam EnableProfiling Unused; profiling is controlled by the `ENABLE_PROFILING` macro.
    */
   template<bool EnableProfiling = false>
   void run() {
@@ -233,6 +245,10 @@ public:
    */
   static constexpr weight_t unreachable() { return detail::SSSPInstance<GraphType>::unreachable; }
 
+  /**
+   * @brief Not implemented yet.
+   * @throws std::runtime_error always.
+   */
   vertex_t getParents(size_t vertex) const {
     throw std::runtime_error("Not implemented");
     return 0;

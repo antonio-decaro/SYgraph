@@ -58,14 +58,25 @@
 namespace sygraph {
 namespace algorithms {
 
-enum class pr_direction { push, pull, hybrid, probe };  // probe = auto-tune push vs pull at runtime
+/**
+ * @brief Traversal strategy of PR::run().
+ */
+enum class pr_direction {
+  push,   /**< Each vertex adds its contribution to its out-neighbours, with atomic additions. */
+  pull,   /**< Each vertex sums the contributions of its in-neighbours (inverse CSR), without atomics. */
+  hybrid, /**< Push on power-law graphs; otherwise push for the first `alpha * max_iter` iterations, then pull. */
+  probe,  /**< Times one push and one pull iteration, then uses the faster one. */
+};
 
+/**
+ * @brief Statistics of a PR::run().
+ */
 struct PRRunDetails {
-  size_t iterations        = 0;
-  std::set<size_t> push_steps;
-  std::set<size_t> pull_steps;
-  bool  power_law_detected = false;
-  float max_out_deg        = 0.0f;
+  size_t iterations        = 0;     ///< Number of iterations run.
+  std::set<size_t> push_steps;      ///< Iterations that used push.
+  std::set<size_t> pull_steps;      ///< Iterations that used pull.
+  bool  power_law_detected = false; ///< Whether the maximum out-degree exceeds sqrt(n).
+  float max_out_deg        = 0.0f;  ///< The maximum out-degree.
 };
 
 namespace detail {
@@ -235,6 +246,7 @@ class PR {
 public:
   /**
    * @brief Constructs a PR object.
+   * @param g The graph to rank. It must outlive this object.
    */
   PR(GraphType& g) : _g(g) {};
 
@@ -246,7 +258,7 @@ public:
   void init(bool weighted = false) { _instance = std::make_unique<detail::PRInstance<GraphType>>(_g, weighted); }
 
   /**
-   * @brief Resets the PR algorithm.
+   * @brief Frees the device state.
    */
   void reset() { _instance.reset(); }
 
@@ -266,8 +278,9 @@ public:
    * @param damping   Damping factor (typically 0.85).
    * @param epsilon   Convergence threshold on the L-infinity norm of consecutive rank vectors (default 1e-6).
    * @param max_iter  Maximum number of iterations (default 100).
-   * @param alpha     Hybrid: fraction of iterations using push.
+   * @param alpha     Hybrid: fraction of `max_iter` that uses push, on graphs that are not power-law.
    * @param beta      Unused (API compatibility).
+   * @return The number of iterations, the direction of each, and the graph statistics used by `hybrid`.
    * @throws std::runtime_error if the PR instance is not initialized.
    */
   PRRunDetails run(pr_direction direction = pr_direction::push,
@@ -467,6 +480,7 @@ public:
 
   /**
    * @brief Returns the PageRank value of a single vertex.
+   * @param vertex The vertex.
    */
   float getRank(size_t vertex) const {
     float val;
@@ -475,7 +489,7 @@ public:
   }
 
   /**
-   * @brief Returns the PageRank values for all vertices.
+   * @brief Returns the PageRank values for all vertices. They sum to 1.
    */
   std::vector<float> getRanks() const {
     std::vector<float> ranks(_instance->G.getVertexCount());

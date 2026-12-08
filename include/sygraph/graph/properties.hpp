@@ -20,11 +20,15 @@ namespace graph {
  *
  * This structure contains properties that define the characteristics of a graph.
  *
+ * The readers fill it from the input file; pass it on to graph::build::fromCSR().
+ *
  * @var Properties::directed
- * Indicates whether the graph is directed. If true, the graph is directed; otherwise, it is undirected.
+ * Indicates whether the graph is directed. For a directed graph, the device graph also stores the transposed CSR
+ * (incoming edges), which pull-direction operators traverse. For an undirected graph, the CSR must already contain
+ * every edge in both directions, and the inverse graph shares its storage.
  *
  * @var Properties::weighted
- * Indicates whether the graph is weighted. If true, the graph has weights associated with its edges; otherwise, it is unweighted.
+ * Indicates whether the edge weights are meaningful. If false, every weight is 1.
  */
 struct Properties {
   bool directed{false};

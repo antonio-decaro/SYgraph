@@ -73,8 +73,17 @@ struct BCInstance {
  * @class BC
  * @brief A class template for computing Betweenness Centrality on a graph.
  *
- * The BC class template provides methods to initialize, reset, and run the Betweenness Centrality algorithm on a
- * given graph. It uses SYCL for parallel execution and supports profiling.
+ * Brandes' algorithm for a single source: a forward BFS sweep counts shortest paths and saves every level's frontier,
+ * and a backward sweep over the saved levels accumulates the dependencies. Paths are counted in hops; edge weights
+ * are ignored. For exact betweenness centrality, sum getCentrality() over every source; for an approximation, over a
+ * random sample of sources.
+ *
+ * @code
+ * sygraph::algorithms::BC bc{G};
+ * bc.init(source);
+ * bc.run();
+ * auto dependency = bc.getCentrality();
+ * @endcode
  *
  * @tparam GraphType The type of the graph on which the BC algorithm will be executed.
  */
@@ -85,8 +94,13 @@ class BC {
   using weight_t = typename GraphType::weight_t;
 
 public:
+  /// @brief Type of the centrality values: the weight type if it is floating point, `float` otherwise.
   using centrality_t = typename detail::BCInstance<GraphType>::centrality_t;
 
+  /**
+   * @brief Constructs a BC object.
+   * @param g The graph to analyse. It must outlive this object.
+   */
   BC(GraphType& g) : _g(g) {};
 
   /**

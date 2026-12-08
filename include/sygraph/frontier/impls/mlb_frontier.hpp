@@ -55,6 +55,13 @@ concept DeviceFrontierConcept = requires(DeviceFrontier f) {
 template<typename T, size_t Levels, DeviceFrontierConcept DeviceFrontier>
 class FrontierMLB;
 
+/**
+ * @brief Device view of a multi-level bitmap frontier, returned by FrontierMLB::getDeviceFrontier().
+ *
+ * Level 0 has one bit per element. Each bit of level `i + 1` covers one word of level `i`, and is set by insert() when
+ * that word gains an element. remove() only clears the level-0 bit, so upper levels may mark words that have become
+ * empty. Trivially copyable: capture it by value in kernels. All updates are atomic.
+ */
 template<typename T, size_t Levels, typename B = types::bitmap_type_t>
 class MLBDevice {
 public:
@@ -75,6 +82,7 @@ public:
 
   SYCL_EXTERNAL inline bitmap_type* getData() const { return _data[0]; }
 
+  /// @brief Inserts `idx` if `val` is true, removes it otherwise.
   SYCL_EXTERNAL inline void set(uint32_t idx, bool val) const {
     if (val) {
       insert(idx);
@@ -83,6 +91,7 @@ public:
     }
   }
 
+  /// @brief Atomically adds `idx` to the frontier, marking it on every level. Always returns true.
   SYCL_EXTERNAL inline bool insert(T idx) const {
 #pragma unroll
     for (uint16_t i = 0; i < Levels; i++) {
@@ -96,6 +105,7 @@ public:
     return true;
   }
 
+  /// @brief Atomically removes `idx` from the frontier (level 0 only). Always returns true.
   SYCL_EXTERNAL inline bool remove(uint32_t idx) const {
     sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(_data[0][getBitmapIndex(idx)]);
     ref &= ~(static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (idx % _range)));
@@ -108,6 +118,7 @@ public:
 
   SYCL_EXTERNAL inline void reset(uint32_t id) const { _data[id] = static_cast<bitmap_type>(0); }
 
+  /// @brief Returns whether `idx` is in the frontier.
   SYCL_EXTERNAL inline bool check(uint32_t idx) const { return _data[0][idx / _range] & (static_cast<bitmap_type>(1) << (idx % _range)); }
 
   SYCL_EXTERNAL inline bool empty() const {
@@ -152,6 +163,16 @@ protected:
   uint32_t* _offsets_size;
 };
 
+/**
+ * @brief Multi-level bitmap frontier: the host-side owner of the device bitmaps. Use it through Frontier.
+ *
+ * Before each operator, computeActiveFrontier() lists the level-0 words that may hold elements, so kernels launch work
+ * proportional to the number of those words instead of to the size of the graph.
+ *
+ * @tparam T The type of the elements.
+ * @tparam Levels The number of bitmap levels.
+ * @tparam DeviceFrontier The device view type.
+ */
 template<typename T, size_t Levels = 2, DeviceFrontierConcept DeviceFrontier = MLBDevice<T, Levels>>
 class FrontierMLB {
 public:
@@ -159,6 +180,7 @@ public:
   using device_frontier_type = DeviceFrontier;
   using frontier_state_type = BitmapState<Levels, bitmap_type>;
 
+  /// @brief Allocates an empty frontier for `num_elems` elements in the device memory of `q`.
   FrontierMLB(sycl::queue& q, size_t num_elems) : _queue(q), _bitmap(num_elems) {
     bitmap_type* ptr[Levels];
 #pragma unroll
@@ -213,6 +235,7 @@ public:
 
   bool selfAllocated() const { return false; }
 
+  /// @brief Returns whether the frontier is empty. Blocking.
   bool empty() const {
     auto bitmap = this->getDeviceFrontier();
 
@@ -246,6 +269,7 @@ public:
     return !check_buf.get_host_access()[0];
   }
 
+  /// @brief Returns whether `idx` is in the frontier. Blocking.
   bool check(size_t idx) const {
     sycl::buffer<bool, 1> check_buf(sycl::range<1>(1));
     auto e = _queue.submit([&](sycl::handler& cgh) {
@@ -261,6 +285,7 @@ public:
     return check_acc[0];
   }
 
+  /// @brief Adds `idx` to the frontier. Launches one kernel: for many elements, insert from a kernel through getDeviceFrontier().
   bool insert(size_t idx) {
     auto e = _queue.submit([&](sycl::handler& cgh) {
       auto bitmap = this->getDeviceFrontier();
@@ -273,6 +298,7 @@ public:
     return true;
   }
 
+  /// @brief Removes `idx` from the frontier. Blocking.
   bool remove(size_t idx) {
     auto e = _queue.submit([&](sycl::handler& cgh) {
       auto bitmap = this->getDeviceFrontier();
@@ -285,6 +311,7 @@ public:
     return true;
   }
 
+  /// @brief Returns the number of elements in the frontier (a population count). Blocking.
   inline const size_t size() const {
     size_t active_count = 0;
     sycl::buffer<size_t, 1> size_buf(&active_count, sycl::range<1>(1));
@@ -311,6 +338,7 @@ public:
     return size_acc[0];
   }
 
+  /// @brief Adds the elements of `other` to this frontier (union). Blocking.
   void merge(const FrontierMLB<T>& other) {
     // Every level is combined so that the upper levels keep marking all words that may hold elements.
     for (uint level = 0; level < Levels; level++) {
@@ -327,6 +355,7 @@ public:
     _queue.wait();
   }
 
+  /// @brief Keeps only the elements also in `other` (intersection). Blocking.
   void intersect(const FrontierMLB<T>& other) {
     // Every level is combined so that the upper levels keep marking all words that may hold elements.
     for (uint level = 0; level < Levels; level++) {
@@ -343,6 +372,7 @@ public:
     _queue.wait();
   }
 
+  /// @brief Copies every bitmap level to host memory, for loadState(). Blocking.
   sygraph::frontier::detail::BitmapState<Levels, bitmap_type> saveState() {
     sygraph::frontier::detail::BitmapState<Levels, bitmap_type> state;
 #pragma unroll
@@ -359,6 +389,7 @@ public:
     return state;
   }
 
+  /// @brief Restores a state returned by saveState() on a frontier of the same size. Blocking.
   void loadState(const sygraph::frontier::detail::BitmapState<Levels, bitmap_type>& state) {
 #pragma unroll
     for (size_t i = 0; i < Levels; i++) {
@@ -371,6 +402,7 @@ public:
     _queue.wait();
   }
 
+  /// @brief Removes every element. Blocking.
   void clear() {
     sycl::event e;
     for (size_t i = 0; i < Levels; i++) {
@@ -386,6 +418,7 @@ public:
     _queue.wait();
   }
 
+  /// @brief Returns the device view, for use inside kernels.
   const DeviceFrontier& getDeviceFrontier() const { return _bitmap; }
 
   /**

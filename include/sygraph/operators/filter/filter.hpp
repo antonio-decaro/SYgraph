@@ -20,6 +20,11 @@
 namespace sygraph {
 namespace operators {
 
+/**
+ * @brief The filter operator: selects the elements of a frontier with a predicate `bool(vertex_t v)`.
+ *
+ * Both variants need an `mlb` frontier.
+ */
 namespace filter {
 
 /**
