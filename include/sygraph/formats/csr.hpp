@@ -35,6 +35,10 @@ namespace formats {
 template<typename ValueT, typename IndexT = types::index_t, typename OffsetT = types::offset_t>
 class CSR {
 public:
+  using value_t = ValueT;   ///< Type of the non-zero values (edge weights).
+  using index_t = IndexT;   ///< Type of the column indices (vertex ids).
+  using offset_t = OffsetT; ///< Type of the row offsets (edge ids).
+
   /**
    * @brief Default constructor.
    *

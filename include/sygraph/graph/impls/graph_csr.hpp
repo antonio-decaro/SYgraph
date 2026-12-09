@@ -8,6 +8,8 @@
 #include <sygraph/formats/csr.hpp>
 #include <sygraph/utils/memory.hpp>
 
+#include <type_traits>
+
 namespace sygraph {
 namespace graph {
 namespace detail {
@@ -78,9 +80,9 @@ public:
   /**
    * @brief Returns the edge id of the first out-edge of a vertex, i.e. its row offset.
    * @param vertex The vertex.
-   * @return The id of the first out-edge; the out-edges are `[getFirstNeighbor(v), getFirstNeighbor(v) + getDegree(v))`.
+   * @return The id of the first out-edge; the out-edges are `[getFirstEdge(v), getFirstEdge(v) + getDegree(v))`.
    */
-  SYCL_EXTERNAL inline vertex_t getFirstNeighbor(vertex_t vertex) const { return _row_offsets[vertex]; }
+  SYCL_EXTERNAL inline edge_t getFirstEdge(vertex_t vertex) const { return _row_offsets[vertex]; }
 
   /// @brief Returns the device pointer to the column indices (edge destinations).
   SYCL_EXTERNAL IndexT* getColumnIndices() const { return _column_indices; }
@@ -185,6 +187,10 @@ public:
  */
 template<memory::space Space, typename IndexT, typename OffsetT, typename ValueT>
 class GraphCSR : public Graph<IndexT, OffsetT, ValueT> {
+  static_assert(std::is_same_v<IndexT, OffsetT>,
+                "GraphCSR requires the same type for IndexT and OffsetT: the device kernels address vertices and edges with "
+                "the same 32-bit integer type. Build the CSR as formats::CSR<ValueT, T, T>.");
+
 public:
   using vertex_t = IndexT; ///< The type used to represent vertices of the graph.
   using edge_t = OffsetT;  ///< The type used to represent edges of the graph.
@@ -271,11 +277,11 @@ public:
    * @param vertex The vertex.
    * @return The id of the first out-edge.
    */
-  vertex_t getFirstNeighbor(vertex_t vertex) const override {
+  edge_t getFirstEdge(vertex_t vertex) const override {
     if constexpr (Space == memory::space::device) {
       return _csr.getRowOffsets()[vertex];
     } else {
-      return _device_graph.getFirstNeighbor(vertex);
+      return _device_graph.getFirstEdge(vertex);
     }
   }
 
@@ -445,8 +451,8 @@ private:
   void initializeGraphStorage(const formats::CSR<ValueT, IndexT, OffsetT>& csr, const Properties& properties) {
     IndexT n_rows = csr.getRowOffsetsSize();
     OffsetT n_nonzeros = csr.getNumNonzeros();
-    IndexT* row_offsets = memory::detail::memoryAlloc<IndexT, Space>(n_rows + 1, _queue);
-    OffsetT* column_indices = memory::detail::memoryAlloc<OffsetT, Space>(n_nonzeros, _queue);
+    OffsetT* row_offsets = memory::detail::memoryAlloc<OffsetT, Space>(n_rows + 1, _queue);
+    IndexT* column_indices = memory::detail::memoryAlloc<IndexT, Space>(n_nonzeros, _queue);
     ValueT* nnz_values = memory::detail::memoryAlloc<ValueT, Space>(n_nonzeros, _queue);
 
     auto e1 = _queue.copy(csr.getRowOffsets().data(), row_offsets, n_rows + 1);
@@ -461,8 +467,8 @@ private:
     if (properties.directed) {
       formats::CSR<ValueT, IndexT, OffsetT> inverted_csr = csr.invert();
 
-      IndexT* inv_row_offsets = memory::detail::memoryAlloc<IndexT, Space>(n_rows + 1, _queue);
-      OffsetT* inv_column_indices = memory::detail::memoryAlloc<OffsetT, Space>(n_nonzeros, _queue);
+      OffsetT* inv_row_offsets = memory::detail::memoryAlloc<OffsetT, Space>(n_rows + 1, _queue);
+      IndexT* inv_column_indices = memory::detail::memoryAlloc<IndexT, Space>(n_nonzeros, _queue);
       ValueT* inv_nnz_values = memory::detail::memoryAlloc<ValueT, Space>(n_nonzeros, _queue);
       auto e4 = _queue.copy(inverted_csr.getRowOffsets().data(), inv_row_offsets, n_rows + 1);
       auto e5 = _queue.copy(inverted_csr.getColumnIndices().data(), inv_column_indices, n_nonzeros);

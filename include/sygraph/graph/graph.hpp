@@ -50,7 +50,7 @@ public:
   virtual inline size_t getDegree(VertexT vertex) const = 0;
 
   /// @brief Returns the identifier of the first out-edge of a vertex.
-  virtual inline VertexT getFirstNeighbor(VertexT vertex) const = 0;
+  virtual inline EdgeT getFirstEdge(VertexT vertex) const = 0;
 
   /// @brief Returns the source vertex of an edge.
   virtual inline VertexT getSourceVertex(EdgeT edge) const = 0;
@@ -72,7 +72,7 @@ concept DeviceGraphConcept = requires(DeviceGraphT g) {
   { g.getVertexCount() } -> std::convertible_to<size_t>;
   { g.getEdgeCount() } -> std::convertible_to<size_t>;
   { g.getDegree(std::declval<typename DeviceGraphT::vertex_t>()) } -> std::convertible_to<size_t>;
-  { g.getFirstNeighbor(std::declval<typename DeviceGraphT::vertex_t>()) } -> std::convertible_to<typename DeviceGraphT::vertex_t>;
+  { g.getFirstEdge(std::declval<typename DeviceGraphT::vertex_t>()) } -> std::convertible_to<typename DeviceGraphT::edge_t>;
   { g.getSourceVertex(std::declval<typename DeviceGraphT::edge_t>()) } -> std::convertible_to<typename DeviceGraphT::vertex_t>;
   { g.getDestinationVertex(std::declval<typename DeviceGraphT::edge_t>()) } -> std::convertible_to<typename DeviceGraphT::vertex_t>;
   { g.getEdgeWeight(std::declval<typename DeviceGraphT::edge_t>()) } -> std::convertible_to<typename DeviceGraphT::weight_t>;

@@ -42,12 +42,21 @@ Graphs are parameterised by three types:
 | `edge_t` (`OffsetT`) | Edge identifier, row offset of the CSR | `unsigned int` |
 | `weight_t` (`ValueT`) | Edge weight | `float` |
 
-Note the template parameter order of the formats: `CSR<ValueT, IndexT, OffsetT>` and `COO<ValueT, IndexT, OffsetT>`.
+The template parameters come in two orders:
+
+- host formats and I/O put the weight first: `formats::CSR<ValueT, IndexT, OffsetT>`, `formats::COO<ValueT, IndexT, OffsetT>`
+  and the `io::` readers;
+- the graph layer follows vertex, edge, weight: `Graph<VertexT, EdgeT, WeightT>` and
+  `GraphCSR<Space, IndexT, OffsetT, ValueT>`.
+
+You normally only write the first order: graph::build::fromCSR() deduces the graph types from the CSR.
+Both formats expose the types they were built with as `value_t`, `index_t` and `offset_t`.
 
 @warning Use the **same 32-bit unsigned type** for `IndexT` and `OffsetT`, e.g.
 `formats::CSR<float, unsigned int, unsigned int>`. The device kernels address vertices and edges with 32-bit
-integers, and building a device graph from a CSR whose index and offset types differ does not compile. The defaults
-`types::index_t` and `types::offset_t` differ (`unsigned int` and `size_t`), so always spell out both types.
+integers, and building a device graph from a CSR whose index and offset types differ fails with a `static_assert`.
+The defaults `types::index_t` and `types::offset_t` differ (`unsigned int` and `size_t`), so always spell out both
+types.
 
 ## Graphs
 
@@ -123,7 +132,7 @@ q.parallel_for(sycl::range<1>{G.getVertexCount()}, [=](sycl::id<1> v) {
 |--------------------|---------|
 | `getVertexCount()`, `getEdgeCount()` | Graph size |
 | `getDegree(v)` | Out-degree of `v` |
-| `getFirstNeighbor(v)` | Edge id of the first out-edge of `v` |
+| `getFirstEdge(v)` | Edge id of the first out-edge of `v` |
 | `begin(v)`, `end(v)` | Iterators over the neighbours of `v`; `*it` is the neighbour, `it.getIndex()` the edge id |
 | `getDestinationVertex(e)`, `getSourceVertex(e)` | Endpoints of edge `e` (`getSourceVertex` uses a binary search) |
 | `getEdgeWeight(e)` | Weight of edge `e` |

@@ -102,7 +102,7 @@ struct WorkgroupMappedBitmapKernel {
       const uint32_t degree = vertex_active ? static_cast<uint32_t>(graph_dev.getDegree(assigned_vertex)) : 0U;
 
       vertices[lid] = vertex_active ? assigned_vertex : UINT32_MAX;
-      start_edges[lid] = vertex_active ? static_cast<uint32_t>(graph_dev.getFirstNeighbor(assigned_vertex)) : 0U;
+      start_edges[lid] = vertex_active ? static_cast<uint32_t>(graph_dev.getFirstEdge(assigned_vertex)) : 0U;
 
       const uint32_t inclusive_end = sycl::inclusive_scan_over_group(wgroup, degree, sycl::plus<uint32_t>());
       const uint32_t exclusive_begin = inclusive_end - degree;
