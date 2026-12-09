@@ -85,6 +85,12 @@ public:
   size_t getVertexCount() const override { return _device_graph.getVertexCount(); }
 
   /**
+   * @brief Returns the number of possible edge destinations. A graph is square, so this is the vertex count; the
+   *        advance operator uses it to size pull launches, which also run on rectangular adjacencies.
+   */
+  size_t getDestinationCount() const { return getVertexCount(); }
+
+  /**
    * @brief Returns the number of edges in the graph.
    * @return The number of edges.
    */

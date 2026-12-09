@@ -73,10 +73,13 @@ void testSmall(sycl::queue& q) {
   auto H = sygraph::hypergraph::build::fromIncidence<space::shared>(q, readSmall());
 
   alg::BFS bfs{H};
-  bfs.init(0);
-  assert(bfs.run() == 4);
-  assert(bfs.getVertexLevels() == small_vertex_levels);
-  assert(bfs.getHyperedgeLevels() == small_hyperedge_levels);
+  for (auto d : {alg::bfs_direction::push, alg::bfs_direction::pull, alg::bfs_direction::hybrid}) {
+    bfs.init(0);
+    assert(bfs.run(d) == 4);
+    assert(bfs.getVertexLevels() == small_vertex_levels);
+    assert(bfs.getHyperedgeLevels() == small_hyperedge_levels);
+    assert((d == alg::bfs_direction::pull) == (bfs.getPullHopCount() == 8));
+  }
 
   alg::CC cc{H};
   cc.init();
@@ -126,6 +129,15 @@ void testRandom(sycl::queue& q) {
     assert(el[e] == alg::BFS<decltype(H)>::unreached() ? dist[n + e] == unreached_dist : dist[n + e] == 2 * el[e] + 1);
   }
   for (uint v = n - 10; v < n; ++v) { assert(vl[v] == alg::BFS<decltype(H)>::unreached()); }
+
+  // Pull and hybrid give the same levels as push; hybrid pulls on the dense levels of this hypergraph.
+  for (auto d : {alg::bfs_direction::pull, alg::bfs_direction::hybrid}) {
+    bfs.init(std::get<0>(pins.front()));
+    bfs.run(d);
+    assert(bfs.getVertexLevels() == vl);
+    assert(bfs.getHyperedgeLevels() == el);
+    assert(bfs.getPullHopCount() > 0);
+  }
 
   // CC against a CPU union-find: same partition, and the label is the largest vertex id of the component.
   std::vector<uint> parent(n);
