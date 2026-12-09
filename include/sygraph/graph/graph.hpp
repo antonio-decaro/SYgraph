@@ -7,6 +7,7 @@
 #include <memory>
 #include <sycl/sycl.hpp>
 
+#include <sygraph/graph/concepts.hpp>
 #include <sygraph/graph/properties.hpp>
 
 
@@ -65,34 +66,6 @@ public:
 private:
   graph::Properties _properties;
 };
-
-namespace detail {
-
-template<typename DeviceGraphT>
-concept DeviceGraphConcept = requires(DeviceGraphT g) {
-  { g.getVertexCount() } -> std::convertible_to<size_t>;
-  { g.getEdgeCount() } -> std::convertible_to<size_t>;
-  { g.getDegree(std::declval<typename DeviceGraphT::vertex_t>()) } -> std::convertible_to<size_t>;
-  { g.getFirstEdge(std::declval<typename DeviceGraphT::vertex_t>()) } -> std::convertible_to<typename DeviceGraphT::edge_t>;
-  { g.getSourceVertex(std::declval<typename DeviceGraphT::edge_t>()) } -> std::convertible_to<typename DeviceGraphT::vertex_t>;
-  { g.getDestinationVertex(std::declval<typename DeviceGraphT::edge_t>()) } -> std::convertible_to<typename DeviceGraphT::vertex_t>;
-  { g.getEdgeWeight(std::declval<typename DeviceGraphT::edge_t>()) } -> std::convertible_to<typename DeviceGraphT::weight_t>;
-  {
-    g.getIntersectionCount(std::declval<typename DeviceGraphT::vertex_t>(),
-                           std::declval<typename DeviceGraphT::vertex_t>(),
-                           std::function<void(typename DeviceGraphT::vertex_t)>())
-  } -> std::convertible_to<size_t>;
-};
-
-template<typename GraphT>
-concept GraphConcept = requires(GraphT g) {
-  { g.getQueue() } -> std::convertible_to<sycl::queue>;
-  { g.getDeviceGraph() };
-  { g.getInverseDeviceGraph() };
-  { g.getProperties() } -> std::convertible_to<Properties>;
-} && detail::DeviceGraphConcept<GraphT>;
-
-} // namespace detail
 
 } // namespace graph
 } // namespace sygraph

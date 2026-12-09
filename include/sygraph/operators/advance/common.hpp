@@ -140,7 +140,7 @@ buildAdvanceLaunchConfig(GraphT& graph, const InFrontierT& in, bool pull_advance
 
 template<sygraph::frontier::frontier_view InFW,
          sygraph::operators::direction Direction,
-         graph::detail::GraphConcept GraphT,
+         graph::detail::TraversableConcept GraphT,
          typename InFrontierT,
          typename OutFrontierT>
 inline auto prepareAdvanceLaunch(GraphT& graph, const InFrontierT& in, const OutFrontierT& out, int expected_size) {

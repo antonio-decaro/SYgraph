@@ -239,7 +239,7 @@ template<sygraph::frontier::frontier_view InFW,
          sygraph::frontier::frontier_view OutFW,
          sygraph::operators::direction Direction,
          typename T,
-         graph::detail::GraphConcept GraphT,
+         graph::detail::TraversableConcept GraphT,
          typename InFrontierT,
          typename OutFrontierT,
          typename LambdaT>

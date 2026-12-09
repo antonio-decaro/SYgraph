@@ -22,7 +22,7 @@ namespace compute {
 
 namespace detail {
 
-template<frontier::frontier_view FW, graph::detail::GraphConcept GraphT, typename InFrontierT>
+template<frontier::frontier_view FW, graph::detail::TraversableConcept GraphT, typename InFrontierT>
 inline sygraph::detail::kernel::LaunchConfig buildLaunchConfig(const GraphT& graph, const InFrontierT& in, int expected_size, sycl::queue& q) {
   sygraph::detail::kernel::LaunchConfig config{};
   auto in_dev_frontier = in.getDeviceFrontier();
@@ -50,7 +50,7 @@ inline sygraph::detail::kernel::LaunchConfig buildLaunchConfig(const GraphT& gra
   return config;
 }
 
-template<frontier::frontier_view FW, graph::detail::GraphConcept GraphT, typename T, typename LambdaT>
+template<frontier::frontier_view FW, graph::detail::TraversableConcept GraphT, typename T, typename LambdaT>
 sygraph::Event launchBitmapKernel(GraphT& graph,
                                   const sygraph::frontier::Frontier<T, frontier::frontier_type::mlb>& frontier,
                                   LambdaT&& functor,
@@ -77,7 +77,7 @@ sygraph::Event launchBitmapKernel(GraphT& graph,
   });
 }
 
-template<frontier::frontier_view FW, typename ReductionOperator, graph::detail::GraphConcept GraphT, typename T, typename R, typename LambdaT>
+template<frontier::frontier_view FW, typename ReductionOperator, graph::detail::TraversableConcept GraphT, typename T, typename R, typename LambdaT>
 sygraph::Event launchBitmapReduce(GraphT& graph,
                                   const sygraph::frontier::Frontier<T, frontier::frontier_type::mlb>& frontier,
                                   R& accumulator,

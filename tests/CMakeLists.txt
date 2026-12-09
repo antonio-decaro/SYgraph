@@ -31,6 +31,7 @@ add_executable(cc_algorithm algorithms/cc.cpp)
 add_executable(tc_algorithm algorithms/tc.cpp)
 add_executable(bc_algorithm algorithms/bc.cpp)
 add_executable(pr_algorithm algorithms/pr.cpp)
+add_executable(graph_concepts graph/concepts.cpp)
 
 get_directory_property(all_targets BUILDSYSTEM_TARGETS)
 
@@ -232,6 +233,12 @@ add_test(
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+add_test(
+  NAME graph_concepts
+  COMMAND graph_concepts
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
 set_tests_properties(
   test_bitmap_frontier
   test_mlb_frontier
@@ -263,5 +270,6 @@ set_tests_properties(
   tc_algorithm
   bc_algorithm
   pr_algorithm
+  graph_concepts
   PROPERTIES ENVIRONMENT "${SYGRAPH_TEST_ENV}"
 )
