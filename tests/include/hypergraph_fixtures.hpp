@@ -4,7 +4,7 @@
 #include <string_view>
 #include <vector>
 
-#include <sygraph/hypergraph.hpp>
+#include <sygraph/sygraph.hpp>
 
 namespace sygraph::tests::hyper {
 
@@ -39,7 +39,7 @@ inline const std::vector<uint> small_hyperedge_levels{0, 1, 2, 1};
 template<typename ValueT = float>
 inline auto readSmall() {
   std::istringstream iss{std::string(small_hgr)};
-  return sygraph::hypergraph::io::fromHgr<ValueT, uint, uint>(iss);
+  return sygraph::io::incidence::fromHgr<ValueT, uint, uint>(iss);
 }
 
 } // namespace sygraph::tests::hyper

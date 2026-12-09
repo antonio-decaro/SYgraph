@@ -5,12 +5,12 @@
 #include <tuple>
 #include <vector>
 
-#include "fixtures.hpp"
+#include "hypergraph_fixtures.hpp"
 #include "test_utils.hpp"
 
 using namespace sygraph::tests::hyper;
 using space = sygraph::memory::space;
-namespace alg = sygraph::hypergraph::algorithms;
+namespace alg = sygraph::algorithms;
 using Pin = std::tuple<uint, uint, float>;
 
 // A random hypergraph with a few isolated vertices and an empty hyperedge, so that unreached paths are exercised.
@@ -70,9 +70,9 @@ struct Cpu {
 };
 
 void testSmall(sycl::queue& q) {
-  auto H = sygraph::hypergraph::build::fromIncidence<space::shared>(q, readSmall());
+  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, readSmall());
 
-  alg::BFS bfs{H};
+  alg::HypergraphBFS bfs{H};
   for (auto d : {alg::bfs_direction::push, alg::bfs_direction::pull, alg::bfs_direction::hybrid}) {
     bfs.init(0);
     assert(bfs.run(d) == 4);
@@ -81,13 +81,13 @@ void testSmall(sycl::queue& q) {
     assert((d == alg::bfs_direction::pull) == (bfs.getPullHopCount() == 8));
   }
 
-  alg::CC cc{H};
+  alg::HypergraphCC cc{H};
   cc.init();
   cc.run();
   assert(cc.getVertexLabels() == std::vector<uint>(6, 5));
   assert(cc.getHyperedgeLabels() == std::vector<uint>(4, 5));
 
-  alg::PR pr{H};
+  alg::HypergraphPR pr{H};
   pr.init(0.85f, 1e-7f, 200);
   pr.run();
   auto ranks = pr.getRanks();
@@ -106,29 +106,29 @@ void testRandom(sycl::queue& q) {
   std::vector<float> hw(m);
   std::mt19937 rng(7);
   for (auto& w : hw) { w = 1.0f + static_cast<float>(rng() % 4); }
-  sygraph::hypergraph::Properties props{.weighted_pins = false, .weighted_hyperedges = true};
-  auto H = sygraph::hypergraph::build::fromIncidence<space::shared>(q, sygraph::hypergraph::fromPins<float, uint, uint>(n, m, pins, props, hw));
+  sygraph::graph::HypergraphProperties props{.weighted_pins = false, .weighted_hyperedges = true};
+  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, sygraph::formats::fromPins<float, uint, uint>(n, m, pins, props, hw));
   Cpu cpu{H};
 
   // BFS against the graph BFS on the bipartite graph (vertex distances are twice the levels).
-  auto G = sygraph::hypergraph::toBipartiteGraph(H);
+  auto G = sygraph::graph::build::toBipartiteGraph(H);
   sygraph::algorithms::BFS gbfs{G};
   gbfs.init(std::get<0>(pins.front()));
   gbfs.run();
   auto dist = gbfs.getDistances();
-  alg::BFS bfs{H};
+  alg::HypergraphBFS bfs{H};
   bfs.init(std::get<0>(pins.front()));
   bfs.run();
   auto vl = bfs.getVertexLevels();
   auto el = bfs.getHyperedgeLevels();
   const auto unreached_dist = G.getVertexCount() + 1;
   for (uint v = 0; v < n; ++v) {
-    assert(vl[v] == alg::BFS<decltype(H)>::unreached() ? dist[v] == unreached_dist : dist[v] == 2 * vl[v]);
+    assert(vl[v] == alg::HypergraphBFS<decltype(H)>::unreached() ? dist[v] == unreached_dist : dist[v] == 2 * vl[v]);
   }
   for (uint e = 0; e < m; ++e) {
-    assert(el[e] == alg::BFS<decltype(H)>::unreached() ? dist[n + e] == unreached_dist : dist[n + e] == 2 * el[e] + 1);
+    assert(el[e] == alg::HypergraphBFS<decltype(H)>::unreached() ? dist[n + e] == unreached_dist : dist[n + e] == 2 * el[e] + 1);
   }
-  for (uint v = n - 10; v < n; ++v) { assert(vl[v] == alg::BFS<decltype(H)>::unreached()); }
+  for (uint v = n - 10; v < n; ++v) { assert(vl[v] == alg::HypergraphBFS<decltype(H)>::unreached()); }
 
   // Pull and hybrid give the same levels as push; hybrid pulls on the dense levels of this hypergraph.
   for (auto d : {alg::bfs_direction::pull, alg::bfs_direction::hybrid}) {
@@ -151,16 +151,16 @@ void testRandom(sycl::queue& q) {
   }
   std::vector<uint> largest(n, 0);
   for (uint v = 0; v < n; ++v) { largest[find(v)] = std::max(largest[find(v)], v); }
-  alg::CC cc{H};
+  alg::HypergraphCC cc{H};
   cc.init();
   cc.run();
   auto vlab = cc.getVertexLabels();
   auto elab = cc.getHyperedgeLabels();
   for (uint v = 0; v < n; ++v) { assert(vlab[v] == largest[find(v)]); }
-  for (uint e = 0; e < m; ++e) { assert(cpu.e2v[e].empty() ? elab[e] == alg::CC<decltype(H)>::unlabeled() : elab[e] == vlab[cpu.e2v[e][0]]); }
+  for (uint e = 0; e < m; ++e) { assert(cpu.e2v[e].empty() ? elab[e] == alg::HypergraphCC<decltype(H)>::unlabeled() : elab[e] == vlab[cpu.e2v[e][0]]); }
 
   // PageRank with hyperedge weights and dangling (isolated) vertices against a CPU reference.
-  alg::PR pr{H};
+  alg::HypergraphPR pr{H};
   pr.init(0.85f, 0.0f, 50);
   assert(pr.run() == 50);
   auto ranks = pr.getRanks();

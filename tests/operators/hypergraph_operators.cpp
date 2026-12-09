@@ -1,4 +1,4 @@
-#include "fixtures.hpp"
+#include "hypergraph_fixtures.hpp"
 #include "test_utils.hpp"
 
 #include <vector>
@@ -67,7 +67,7 @@ void checkSmall(HypergraphT& H) {
 
 int main() {
   auto q = sygraph::tests::makeQueue();
-  auto H = sygraph::hypergraph::build::fromIncidence<space::shared>(q, readSmall());
+  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, readSmall());
 
   // Frontiers sized by the side they are built from.
   {
@@ -91,7 +91,7 @@ int main() {
     for (uint v = 0; v <= big; ++v) { pins.emplace_back(v, 0, 1.f); }
     pins.emplace_back(big, 1, 1.f);
     pins.emplace_back(big + 1, 1, 1.f);
-    auto B = sygraph::hypergraph::build::fromIncidence<space::shared>(q, sygraph::hypergraph::fromPins<float, uint, uint>(big + 2, 2, pins));
+    auto B = sygraph::graph::build::fromIncidence<space::shared>(q, sygraph::formats::fromPins<float, uint, uint>(big + 2, 2, pins));
     std::vector<uint> vl, el;
     hyperBfs<lb_t::workgroup_mapped, ft_t::mlb>(B, 0, vl, el);
     for (uint v = 1; v <= big; ++v) { assert(vl[v] == 1); }

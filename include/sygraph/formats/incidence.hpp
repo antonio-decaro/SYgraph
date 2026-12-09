@@ -13,16 +13,16 @@
 #include <vector>
 
 #include <sygraph/formats/csr.hpp>
-#include <sygraph/hypergraph/properties.hpp>
+#include <sygraph/graph/properties.hpp>
 
 namespace sygraph {
-namespace hypergraph {
+namespace formats {
 
 /**
  * @brief Host description of a hypergraph: its incidence matrix H plus optional hyperedge weights.
  *
  * H has one row per vertex and one column per hyperedge; row v lists the hyperedges that contain v, sorted. The CSR
- * values are the pin weights (1 when the hypergraph has none). This is what the readers in hypergraph/io.hpp produce
+ * values are the pin weights (1 when the hypergraph has none). This is what the readers in io/read_incidence.hpp produce
  * and what build::fromIncidence() consumes.
  *
  * @tparam ValueT The type of the weights.
@@ -34,7 +34,7 @@ struct Incidence {
   formats::CSR<ValueT, IndexT, OffsetT> pins; ///< H as CSR: vertices are rows, hyperedges are columns.
   IndexT n_hyperedges = 0;                    ///< Number of columns of H.
   std::vector<ValueT> hyperedge_weights;      ///< Empty, or one weight per hyperedge.
-  Properties properties;                      ///< Which weights are meaningful.
+  graph::HypergraphProperties properties;                      ///< Which weights are meaningful.
 };
 
 /**
@@ -54,7 +54,7 @@ template<typename ValueT, typename IndexT, typename OffsetT>
 Incidence<ValueT, IndexT, OffsetT> fromPins(size_t n_vertices,
                                             size_t n_hyperedges,
                                             std::vector<std::tuple<IndexT, IndexT, ValueT>> pins,
-                                            Properties properties = {},
+                                            graph::HypergraphProperties properties = {},
                                             std::vector<ValueT> hyperedge_weights = {}) {
   if (!hyperedge_weights.empty() && hyperedge_weights.size() != n_hyperedges) {
     throw std::runtime_error("Expected " + std::to_string(n_hyperedges) + " hyperedge weights, got " + std::to_string(hyperedge_weights.size()));
@@ -95,5 +95,5 @@ Incidence<ValueT, IndexT, OffsetT> fromPins(size_t n_vertices,
   return result;
 }
 
-} // namespace hypergraph
+} // namespace formats
 } // namespace sygraph

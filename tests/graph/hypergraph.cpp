@@ -1,4 +1,4 @@
-#include "fixtures.hpp"
+#include "hypergraph_fixtures.hpp"
 #include "test_utils.hpp"
 
 #include <utility>
@@ -7,12 +7,12 @@
 using namespace sygraph::tests::hyper;
 using space = sygraph::memory::space;
 
-static_assert(sygraph::graph::detail::TraversableConcept<sygraph::hypergraph::SideView<uint, uint, float>>);
+static_assert(sygraph::graph::detail::TraversableConcept<sygraph::graph::detail::SideView<uint, uint, float>>);
 
 int main() {
   auto q = sygraph::tests::makeQueue();
 
-  auto H = sygraph::hypergraph::build::fromIncidence<space::shared>(q, readSmall());
+  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, readSmall());
   using H_t = decltype(H);
   static_assert(std::is_same_v<H_t::vertex_t, H_t::hyperedge_t>);
 
@@ -61,25 +61,25 @@ int main() {
   // Hyperedge weights reach the device.
   {
     std::istringstream iss("2 3 1\n5 1 2\n7 2 3\n");
-    auto W = sygraph::hypergraph::build::fromIncidence<space::shared>(q, sygraph::hypergraph::io::fromHgr<float, uint, uint>(iss));
+    auto W = sygraph::graph::build::fromIncidence<space::shared>(q, sygraph::io::incidence::fromHgr<float, uint, uint>(iss));
     assert(W.getProperties().weighted_hyperedges);
     assert(W.getHyperedgeWeights()[0] == 5.f && W.getHyperedgeWeights()[1] == 7.f);
   }
 
   // A pin pointing past the declared hyperedges is rejected.
   {
-    sygraph::hypergraph::Incidence<float, uint, uint> bad;
+    sygraph::formats::Incidence<float, uint, uint> bad;
     bad.pins = sygraph::formats::CSR<float, uint, uint>({0, 1}, {3}, {1.f});
     bad.n_hyperedges = 2;
     bool thrown = false;
     try {
-      auto B = sygraph::hypergraph::build::fromIncidence<space::shared>(q, std::move(bad));
+      auto B = sygraph::graph::build::fromIncidence<space::shared>(q, std::move(bad));
     } catch (const std::out_of_range&) { thrown = true; }
     assert(thrown);
   }
 
   // Device memory space builds too.
-  auto D = sygraph::hypergraph::build::fromIncidence<space::device>(q, readSmall());
+  auto D = sygraph::graph::build::fromIncidence<space::device>(q, readSmall());
   assert(D.getCardinality(2) == 3);
 
   return 0;

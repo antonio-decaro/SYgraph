@@ -13,11 +13,12 @@
 #include <tuple>
 #include <vector>
 
-#include <sygraph/hypergraph/incidence.hpp>
+#include <sygraph/formats/incidence.hpp>
+#include <sygraph/graph/properties.hpp>
 #include <sygraph/io/read_csr.hpp>
 
 namespace sygraph {
-namespace hypergraph {
+namespace io {
 /**
  * @brief Readers that produce a hypergraph Incidence.
  *
@@ -26,7 +27,7 @@ namespace hypergraph {
  * - fromPinList(): a COO list of pins;
  * - fromMM(): a rectangular MatrixMarket matrix (rows are vertices, columns are hyperedges).
  */
-namespace io {
+namespace incidence {
 namespace detail {
 
 inline bool skippable(const std::string& line) { return line.find_first_not_of(" \t\r") == std::string::npos || line[0] == '%'; }
@@ -51,7 +52,7 @@ inline bool nextLine(std::istream& iss, std::string& line) {
  * @throws std::runtime_error on a malformed header or line, an id out of range, or missing lines.
  */
 template<typename ValueT, typename IndexT, typename OffsetT>
-Incidence<ValueT, IndexT, OffsetT> fromHgr(std::istream& iss) {
+formats::Incidence<ValueT, IndexT, OffsetT> fromHgr(std::istream& iss) {
   std::string line;
   if (!detail::nextLine(iss, line)) { throw std::runtime_error("hgr: missing header"); }
   size_t m = 0, n = 0, fmt = 0;
@@ -88,9 +89,9 @@ Incidence<ValueT, IndexT, OffsetT> fromHgr(std::istream& iss) {
     }
   }
 
-  Properties props;
+  graph::HypergraphProperties props;
   props.weighted_hyperedges = edge_weights;
-  return fromPins<ValueT, IndexT, OffsetT>(n, m, std::move(pins), props, std::move(weights));
+  return formats::fromPins<ValueT, IndexT, OffsetT>(n, m, std::move(pins), props, std::move(weights));
 }
 
 /**
@@ -102,7 +103,7 @@ Incidence<ValueT, IndexT, OffsetT> fromHgr(std::istream& iss) {
  * @throws std::runtime_error on a malformed header or line, an id out of range, or a pin count that differs from p.
  */
 template<typename ValueT, typename IndexT, typename OffsetT>
-Incidence<ValueT, IndexT, OffsetT> fromPinList(std::istream& iss) {
+formats::Incidence<ValueT, IndexT, OffsetT> fromPinList(std::istream& iss) {
   std::string line;
   if (!detail::nextLine(iss, line)) { throw std::runtime_error("pin list: missing header"); }
   size_t n = 0, m = 0, p = 0;
@@ -126,9 +127,9 @@ Incidence<ValueT, IndexT, OffsetT> fromPinList(std::istream& iss) {
   }
   if (pins.size() != p) { throw std::runtime_error("pin list: has " + std::to_string(pins.size()) + " pins, expected " + std::to_string(p)); }
 
-  Properties props;
+  graph::HypergraphProperties props;
   props.weighted_pins = weighted;
-  return fromPins<ValueT, IndexT, OffsetT>(n, m, std::move(pins), props);
+  return formats::fromPins<ValueT, IndexT, OffsetT>(n, m, std::move(pins), props);
 }
 
 /**
@@ -137,10 +138,10 @@ Incidence<ValueT, IndexT, OffsetT> fromPinList(std::istream& iss) {
  * Pins are weighted unless the matrix is `pattern`. A `symmetric` matrix is read as a square incidence matrix.
  */
 template<typename ValueT, typename IndexT, typename OffsetT>
-Incidence<ValueT, IndexT, OffsetT> fromMM(std::istream& iss) {
+formats::Incidence<ValueT, IndexT, OffsetT> fromMM(std::istream& iss) {
   graph::Properties gp;
   size_t cols = 0;
-  Incidence<ValueT, IndexT, OffsetT> result;
+  formats::Incidence<ValueT, IndexT, OffsetT> result;
   result.pins = sygraph::io::csr::fromMM<ValueT, IndexT, OffsetT>(iss, &gp, &cols);
   result.n_hyperedges = static_cast<IndexT>(cols);
   result.properties.weighted_pins = gp.weighted;
@@ -149,7 +150,7 @@ Incidence<ValueT, IndexT, OffsetT> fromMM(std::istream& iss) {
 
 /// @brief Opens `filename` and calls the stream reader chosen by its extension: `.hgr`, `.mtx`, or a pin list otherwise.
 template<typename ValueT, typename IndexT, typename OffsetT>
-Incidence<ValueT, IndexT, OffsetT> fromFile(const std::string& filename) {
+formats::Incidence<ValueT, IndexT, OffsetT> fromFile(const std::string& filename) {
   std::ifstream file(filename);
   if (!file.is_open()) { throw std::runtime_error("Failed to open file: " + filename); }
   auto ends_with = [&](const std::string& ext) {
@@ -160,6 +161,6 @@ Incidence<ValueT, IndexT, OffsetT> fromFile(const std::string& filename) {
   return fromPinList<ValueT, IndexT, OffsetT>(file);
 }
 
+} // namespace incidence
 } // namespace io
-} // namespace hypergraph
 } // namespace sygraph
