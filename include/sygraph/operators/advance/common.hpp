@@ -31,8 +31,11 @@ template<sygraph::frontier::frontier_view IFW,
          sygraph::frontier::frontier_view OFW,
          sygraph::operators::direction Direction,
          typename InFrontierDevT,
-         typename OutFrontierDevT>
+         typename OutFrontierDevT,
+         typename VertexT>
 struct AdvanceContextBase {
+  using vertex_t = VertexT; ///< The graph's vertex type.
+
   size_t limit;
   InFrontierDevT in_dev_frontier;
   OutFrontierDevT out_dev_frontier;
@@ -46,7 +49,7 @@ struct AdvanceContextBase {
 
   SYCL_EXTERNAL inline void completeIteration(AdvanceContextState& state) const { state.group_offset += state.item.get_group_range(0); }
 
-  SYCL_EXTERNAL inline bool check(const AdvanceContextState&, const uint32_t& vertex) const {
+  SYCL_EXTERNAL inline bool check(const AdvanceContextState&, const vertex_t& vertex) const {
     if constexpr (IFW == sygraph::frontier::frontier_view::vertex) {
       return vertex < limit && ((Direction == sygraph::operators::direction::push) == in_dev_frontier.check(vertex));
     } else if constexpr (IFW == sygraph::frontier::frontier_view::graph) {
@@ -56,7 +59,7 @@ struct AdvanceContextBase {
     }
   }
 
-  SYCL_EXTERNAL inline bool isValidNeighbor(const AdvanceContextState&, const uint32_t& neighbor) const {
+  SYCL_EXTERNAL inline bool isValidNeighbor(const AdvanceContextState&, const vertex_t& neighbor) const {
     if constexpr (sygraph::operators::is_pull<Direction>()) {
       if constexpr (IFW == sygraph::frontier::frontier_view::graph) {
         return true;  // graph-view pull: all vertices are valid sources (no frontier filtering)
@@ -68,7 +71,7 @@ struct AdvanceContextBase {
     }
   }
 
-  SYCL_EXTERNAL inline void insert(const AdvanceContextState&, const uint32_t& vertex, const uint32_t& neighbor) const {
+  SYCL_EXTERNAL inline void insert(const AdvanceContextState&, const vertex_t& vertex, const vertex_t& neighbor) const {
     if constexpr (OFW == sygraph::frontier::frontier_view::vertex) {
       if constexpr (!sygraph::operators::is_pull<Direction>()) {
         out_dev_frontier.insert(neighbor);

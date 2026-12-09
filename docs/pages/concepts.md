@@ -52,12 +52,6 @@ The template parameters come in two orders:
 You normally only write the first order: graph::build::fromCSR() deduces the graph types from the CSR.
 Both formats expose the types they were built with as `value_t`, `index_t` and `offset_t`.
 
-@warning Use the **same 32-bit unsigned type** for `IndexT` and `OffsetT`, e.g.
-`formats::CSR<float, unsigned int, unsigned int>`. The device kernels address vertices and edges with 32-bit
-integers, and building a device graph from a CSR whose index and offset types differ fails with a `static_assert`.
-The defaults `types::index_t` and `types::offset_t` differ (`unsigned int` and `size_t`), so always spell out both
-types.
-
 ## Graphs
 
 ### Host formats

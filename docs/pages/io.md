@@ -4,7 +4,7 @@
 
 The readers in `sygraph::io` load a graph into a host-side @ref sygraph::formats::CSR "CSR" or
 @ref sygraph::formats::COO "COO", which you then pass to `graph::build::fromCSR`. Every reader is a template on
-`<ValueT, IndexT, OffsetT>`. Use the same 32-bit type for `IndexT` and `OffsetT` (see @ref core_concepts).
+`<ValueT, IndexT, OffsetT>` (see @ref core_concepts).
 
 ```cpp
 using vertex_t = unsigned int;

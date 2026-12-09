@@ -8,8 +8,6 @@
 #include <sygraph/formats/csr.hpp>
 #include <sygraph/utils/memory.hpp>
 
-#include <type_traits>
-
 namespace sygraph {
 namespace graph {
 namespace detail {
@@ -183,15 +181,11 @@ public:
  *
  * @tparam Space The memory space of the graph's arrays.
  * @tparam IndexT The type used to represent vertices.
- * @tparam OffsetT The type used to represent edges. Must be the same type as `IndexT`, enforced by a `static_assert`.
+ * @tparam OffsetT The type used to represent edges.
  * @tparam ValueT The type used to represent edge weights.
  */
 template<memory::space Space, typename IndexT, typename OffsetT, typename ValueT>
 class GraphCSR : public Graph<IndexT, OffsetT, ValueT> {
-  static_assert(std::is_same_v<IndexT, OffsetT>,
-                "GraphCSR requires the same type for IndexT and OffsetT: the device kernels address vertices and edges with "
-                "the same 32-bit integer type. Build the CSR as formats::CSR<ValueT, T, T>.");
-
 public:
   using vertex_t = IndexT; ///< The type used to represent vertices of the graph.
   using edge_t = OffsetT;  ///< The type used to represent edges of the graph.

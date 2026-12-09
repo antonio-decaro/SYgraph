@@ -23,8 +23,7 @@ namespace formats {
  *
  * @tparam ValueT Type of the non-zero values in the matrix (edge weights).
  * @tparam IndexT Type of the indices (default is types::index_t).
- * @tparam OffsetT Type of the offsets (default is types::offset_t). To build a device graph, use the same type as
- * `IndexT`.
+ * @tparam OffsetT Type of the offsets (default is types::offset_t).
  *
  * The CSR format stores the matrix in three separate arrays:
  * - row offsets: array of size (n_rows + 1); the entries of row `v` are at positions `[row_offsets[v], row_offsets[v+1])`
