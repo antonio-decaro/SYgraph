@@ -108,8 +108,9 @@ The graph object:
 
 - is **move-only**: keep it as `auto G = ...` and pass it by reference;
 - must not outlive its `sycl::queue`, and releases its device memory in its destructor;
-- answers host-side queries: `getVertexCount()`, `getEdgeCount()`, `getDegree(v)`, `getRowOffsets()`,
-  `getColumnIndices()`, `getValues()`, `getProperties()`, `getQueue()`.
+- answers host-side queries: `getVertexCount()`, `getEdgeCount()`, `getDegree(v)`, `getFirstEdge(v)`,
+  `getRowOffsets()`, `getColumnIndices()`, `getValues()`, `getProperties()`, `getQueue()`;
+- exposes its types as `vertex_t`, `edge_t` and `weight_t`, e.g. `decltype(G)::edge_t`.
 
 ### The device view
 
@@ -138,6 +139,10 @@ q.parallel_for(sycl::range<1>{G.getVertexCount()}, [=](sycl::id<1> v) {
 | `getEdgeWeight(e)` | Weight of edge `e` |
 | `getIntersectionCount(u, v, f)` | Number of common neighbours of `u` and `v`, calling `f(w)` for each (rows must be sorted) |
 | `getRowOffsets()`, `getColumnIndices()`, `getValues()` | Raw device pointers |
+
+`getFirstEdge(v)` returns an edge id, not a vertex: the out-edges of `v` are
+`[getFirstEdge(v), getFirstEdge(v) + getDegree(v))`, and its first neighbour is
+`getDestinationVertex(getFirstEdge(v))`. In 2026.1.0 and earlier this method was called `getFirstNeighbor()`.
 
 `G.getInverseDeviceGraph()` returns the same handle for the transposed graph (incoming edges).
 

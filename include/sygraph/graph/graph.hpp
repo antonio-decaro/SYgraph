@@ -49,7 +49,8 @@ public:
   /// @brief Returns the out-degree of a vertex.
   virtual inline size_t getDegree(VertexT vertex) const = 0;
 
-  /// @brief Returns the identifier of the first out-edge of a vertex.
+  /// @brief Returns the identifier of the first out-edge of a vertex, i.e. its row offset (not a neighbour vertex).
+  /// @note Renamed from `getFirstNeighbor()` after 2026.1.0.
   virtual inline EdgeT getFirstEdge(VertexT vertex) const = 0;
 
   /// @brief Returns the source vertex of an edge.

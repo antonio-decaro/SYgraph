@@ -81,6 +81,7 @@ public:
    * @brief Returns the edge id of the first out-edge of a vertex, i.e. its row offset.
    * @param vertex The vertex.
    * @return The id of the first out-edge; the out-edges are `[getFirstEdge(v), getFirstEdge(v) + getDegree(v))`.
+   * @note Renamed from `getFirstNeighbor()` (which was declared to return a `vertex_t`) after 2026.1.0.
    */
   SYCL_EXTERNAL inline edge_t getFirstEdge(vertex_t vertex) const { return _row_offsets[vertex]; }
 
@@ -182,7 +183,7 @@ public:
  *
  * @tparam Space The memory space of the graph's arrays.
  * @tparam IndexT The type used to represent vertices.
- * @tparam OffsetT The type used to represent edges. Must be the same type as `IndexT`.
+ * @tparam OffsetT The type used to represent edges. Must be the same type as `IndexT`, enforced by a `static_assert`.
  * @tparam ValueT The type used to represent edge weights.
  */
 template<memory::space Space, typename IndexT, typename OffsetT, typename ValueT>

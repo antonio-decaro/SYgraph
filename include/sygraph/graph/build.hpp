@@ -35,7 +35,8 @@ namespace build {
  *
  * @tparam Space The memory space where the graph will be allocated.
  * @tparam IndexT The type of the indices in the CSR format.
- * @tparam OffsetT The type of the offsets in the CSR format. Must be the same type as `IndexT`.
+ * @tparam OffsetT The type of the offsets in the CSR format. Must be the same type as `IndexT` (enforced by a
+ *         `static_assert` in detail::GraphCSR).
  * @tparam ValueT The type of the values in the CSR format.
  * @param q The SYCL queue to be used for graph operations.
  * @param csr The CSR format representation of the graph.
