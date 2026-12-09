@@ -12,8 +12,9 @@
 #include <sygraph/formats/csr.hpp>
 #include <sygraph/formats/incidence.hpp>
 #include <sygraph/graph/graph.hpp>
+#include <sygraph/graph/hypergraph.hpp>
 #include <sygraph/graph/impls/graph_csr.hpp>
-#include <sygraph/graph/impls/hypergraph.hpp>
+#include <sygraph/graph/impls/hypergraph_csr.hpp>
 #include <sygraph/graph/properties.hpp>
 #include <sygraph/utils/memory.hpp>
 
@@ -77,7 +78,8 @@ auto fromCSR(sycl::queue& q, sygraph::formats::CSR<ValueT, IndexT, OffsetT>&& cs
  */
 template<memory::space Space, typename ValueT, typename IndexT, typename OffsetT>
 auto fromIncidence(sycl::queue& q, sygraph::formats::Incidence<ValueT, IndexT, OffsetT> incidence) {
-  return detail::Hypergraph<Space, IndexT, OffsetT, ValueT>{q, std::move(incidence)};
+  using HypergraphT = detail::HypergraphCSR<Space, IndexT, OffsetT, ValueT>;
+  return HypergraphT{q, std::move(incidence)};
 }
 
 /**
@@ -89,7 +91,7 @@ auto fromIncidence(sycl::queue& q, sygraph::formats::Incidence<ValueT, IndexT, O
  * restricted to the first n ids.
  */
 template<memory::space Space, typename IndexT, typename OffsetT, typename ValueT>
-auto toBipartiteGraph(const detail::Hypergraph<Space, IndexT, OffsetT, ValueT>& H) {
+auto toBipartiteGraph(const detail::HypergraphCSR<Space, IndexT, OffsetT, ValueT>& H) {
   const auto& h = H.getIncidence();
   const auto& ht = H.getTransposedIncidence();
   const size_t n = H.getVertexCount();

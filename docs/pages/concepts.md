@@ -47,7 +47,8 @@ The template parameters come in two orders:
 - host formats and I/O put the weight first: `formats::CSR<ValueT, IndexT, OffsetT>`, `formats::COO<ValueT, IndexT, OffsetT>`
   and the `io::` readers;
 - the graph layer follows vertex, edge, weight: `Graph<VertexT, EdgeT, WeightT>` and
-  `GraphCSR<Space, IndexT, OffsetT, ValueT>`.
+  `GraphCSR<Space, IndexT, OffsetT, ValueT>`, and likewise for hypergraphs, `Hypergraph<VertexT, EdgeT, WeightT>` and
+  `HypergraphCSR<Space, IndexT, OffsetT, ValueT>` (where `EdgeT` identifies pins).
 
 You normally only write the first order: graph::build::fromCSR() deduces the graph types from the CSR.
 Both formats expose the types they were built with as `value_t`, `index_t` and `offset_t`.

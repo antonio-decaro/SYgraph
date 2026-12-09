@@ -16,6 +16,7 @@
 // Inlcude Graphs
 #include <sygraph/graph/build.hpp>
 #include <sygraph/graph/graph.hpp>
+#include <sygraph/graph/hypergraph.hpp>
 #include <sygraph/graph/properties.hpp>
 
 // Include IO

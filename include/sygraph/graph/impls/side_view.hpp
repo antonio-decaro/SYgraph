@@ -18,7 +18,7 @@ namespace detail {
 /**
  * @brief One side of a hypergraph, seen by the operators as an ordinary graph.
  *
- * Returned by Hypergraph::vertices() and Hypergraph::hyperedges(). On the vertex side the rows are vertices and the
+ * Returned by HypergraphCSR::vertices() and HypergraphCSR::hyperedges(). On the vertex side the rows are vertices and the
  * neighbours are hyperedges (the CSR of the incidence matrix H); on the hyperedge side the rows are hyperedges and the
  * neighbours are vertices (the CSC of H). The inverse view is always the other side.
  *
@@ -31,7 +31,7 @@ namespace detail {
  *     H.vertices(), vf, ef, [=](auto v, auto e, auto pin, auto w) { return true; });
  * @endcode
  *
- * A side view owns nothing: it is valid while its Hypergraph is alive.
+ * A side view owns nothing: it is valid while its HypergraphCSR is alive.
  */
 template<typename IndexT, typename OffsetT, typename ValueT>
 class SideView {

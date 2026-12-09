@@ -12,10 +12,11 @@
 #include <sycl/sycl.hpp>
 
 #include <sygraph/formats/csr.hpp>
-#include <sygraph/graph/storage/csr_storage.hpp>
 #include <sygraph/formats/incidence.hpp>
+#include <sygraph/graph/hypergraph.hpp>
 #include <sygraph/graph/impls/side_view.hpp>
 #include <sygraph/graph/properties.hpp>
+#include <sygraph/graph/storage/csr_storage.hpp>
 #include <sygraph/utils/memory.hpp>
 
 namespace sygraph {
@@ -25,7 +26,7 @@ namespace detail {
 /**
  * @brief A hypergraph stored as its incidence matrix H (n vertices x m hyperedges), in CSR and in CSC form.
  *
- * Created by build::fromIncidence(). The CSR of H lists, for each vertex, its hyperedges; the CSC lists, for each
+ * Created by graph::build::fromIncidence(). The CSR of H lists, for each vertex, its hyperedges; the CSC lists, for each
  * hyperedge, its vertices. Both are sorted and both carry the pin weights. The two side views, vertices() and
  * hyperedges(), present each form to the operators as a graph.
  *
@@ -37,9 +38,9 @@ namespace detail {
  * @tparam ValueT The type of pin and hyperedge weights.
  */
 template<memory::space Space, typename IndexT, typename OffsetT, typename ValueT>
-class Hypergraph {
+class HypergraphCSR : public Hypergraph<IndexT, OffsetT, ValueT> {
   static_assert(std::is_same_v<IndexT, OffsetT>,
-                "Hypergraph requires the same type for IndexT and OffsetT: the device kernels address elements and pins with "
+                "HypergraphCSR requires the same type for IndexT and OffsetT: the device kernels address elements and pins with "
                 "the same 32-bit integer type.");
 
 public:
@@ -55,10 +56,10 @@ public:
    * @throws std::runtime_error if the hyperedge weights have the wrong size.
    * @throws std::out_of_range if a pin refers to a hyperedge not below `incidence.n_hyperedges`.
    */
-  Hypergraph(sycl::queue& q, incidence_t incidence)
-      : _queue(q), _properties(incidence.properties), _incidence(std::move(incidence.pins)), _transposed(_incidence.invert(incidence.n_hyperedges)) {
+  HypergraphCSR(sycl::queue& q, incidence_t incidence)
+      : Hypergraph<IndexT, OffsetT, ValueT>(withHyperedgeWeights(incidence)), _queue(q), _incidence(std::move(incidence.pins)), _transposed(_incidence.invert(incidence.n_hyperedges)) {
     if (!incidence.hyperedge_weights.empty() && incidence.hyperedge_weights.size() != incidence.n_hyperedges) {
-      throw std::runtime_error("Hypergraph: expected one weight per hyperedge");
+      throw std::runtime_error("HypergraphCSR: expected one weight per hyperedge");
     }
     _vertex_storage = storage_t(_queue, _incidence);
     _hyperedge_storage = storage_t(_queue, _transposed);
@@ -68,16 +69,15 @@ public:
     if (!incidence.hyperedge_weights.empty()) {
       _hyperedge_weights = memory::detail::memoryAlloc<ValueT, Space>(incidence.hyperedge_weights.size(), _queue);
       _queue.copy(incidence.hyperedge_weights.data(), _hyperedge_weights, incidence.hyperedge_weights.size()).wait();
-      _properties.weighted_hyperedges = true;
     }
   }
 
-  Hypergraph(const Hypergraph&) = delete;
-  Hypergraph& operator=(const Hypergraph&) = delete;
-  Hypergraph& operator=(Hypergraph&&) = delete;
+  HypergraphCSR(const HypergraphCSR&) = delete;
+  HypergraphCSR& operator=(const HypergraphCSR&) = delete;
+  HypergraphCSR& operator=(HypergraphCSR&&) = delete;
 
-  Hypergraph(Hypergraph&& other) noexcept
-      : _queue(other._queue), _properties(other._properties), _incidence(std::move(other._incidence)), _transposed(std::move(other._transposed)),
+  HypergraphCSR(HypergraphCSR&& other) noexcept
+      : Hypergraph<IndexT, OffsetT, ValueT>(other), _queue(other._queue), _incidence(std::move(other._incidence)), _transposed(std::move(other._transposed)),
         _vertex_storage(std::move(other._vertex_storage)), _hyperedge_storage(std::move(other._hyperedge_storage)), _vertices(other._vertices),
         _hyperedges(other._hyperedges), _hyperedge_weights(other._hyperedge_weights) {
     other._vertices = {};
@@ -85,7 +85,7 @@ public:
     other._hyperedge_weights = nullptr;
   }
 
-  ~Hypergraph() { memory::detail::releaseUSM(_hyperedge_weights, _queue); }
+  ~HypergraphCSR() { memory::detail::releaseUSM(_hyperedge_weights, _queue); }
 
   /// @brief The vertex side: rows are vertices, neighbours are hyperedges.
   side_view_t& vertices() { return _vertices; }
@@ -97,22 +97,22 @@ public:
 
   sycl::queue& getQueue() const { return _queue; }
 
-  const HypergraphProperties& getProperties() const { return _properties; }
-
   /// @brief Number of vertices, n.
-  size_t getVertexCount() const { return _incidence.getRowOffsetsSize(); }
+  size_t getVertexCount() const override { return _incidence.getRowOffsetsSize(); }
 
   /// @brief Number of hyperedges, m.
-  size_t getHyperedgeCount() const { return _transposed.getRowOffsetsSize(); }
+  size_t getHyperedgeCount() const override { return _transposed.getRowOffsetsSize(); }
 
   /// @brief Number of pins (vertex, hyperedge) incidences, p.
-  size_t getPinCount() const { return _incidence.getNumNonzeros(); }
+  size_t getPinCount() const override { return _incidence.getNumNonzeros(); }
 
   /// @brief Number of hyperedges that contain vertex `v`.
-  size_t getDegree(vertex_t v) const { return _incidence.getRowOffsets()[v + 1] - _incidence.getRowOffsets()[v]; }
+  size_t getDegree(vertex_t v) const override { return _incidence.getRowOffsets()[v + 1] - _incidence.getRowOffsets()[v]; }
 
   /// @brief Number of vertices of hyperedge `e`.
-  size_t getCardinality(hyperedge_t e) const { return _transposed.getRowOffsets()[e + 1] - _transposed.getRowOffsets()[e]; }
+  size_t getCardinality(hyperedge_t e) const override {
+    return _transposed.getRowOffsets()[e + 1] - _transposed.getRowOffsets()[e];
+  }
 
   /// @brief Device pointer to one weight per hyperedge, or nullptr when the hypergraph has none.
   ValueT* getHyperedgeWeights() const { return _hyperedge_weights; }
@@ -126,8 +126,14 @@ public:
 private:
   using storage_t = graph::detail::CSRStorage<Space, IndexT, OffsetT, ValueT>;
 
+  /// @brief The incidence's properties, with `weighted_hyperedges` set when it carries hyperedge weights.
+  static HypergraphProperties withHyperedgeWeights(const incidence_t& incidence) {
+    HypergraphProperties properties = incidence.properties;
+    if (!incidence.hyperedge_weights.empty()) { properties.weighted_hyperedges = true; }
+    return properties;
+  }
+
   sycl::queue& _queue;
-  HypergraphProperties _properties;
   formats::CSR<ValueT, IndexT, OffsetT> _incidence;
   formats::CSR<ValueT, IndexT, OffsetT> _transposed;
   storage_t _vertex_storage;

@@ -15,6 +15,13 @@ int main() {
   auto H = sygraph::graph::build::fromIncidence<space::shared>(q, readSmall());
   using H_t = decltype(H);
   static_assert(std::is_same_v<H_t::vertex_t, H_t::hyperedge_t>);
+  static_assert(std::is_base_of_v<sygraph::graph::Hypergraph<H_t::vertex_t, H_t::edge_t, H_t::weight_t>, H_t>);
+
+  // The host queries answer the same through the public interface.
+  const sygraph::graph::Hypergraph<H_t::vertex_t, H_t::edge_t, H_t::weight_t>& base = H;
+  assert(base.getVertexCount() == 6 && base.getHyperedgeCount() == 4 && base.getPinCount() == 10);
+  assert(base.getDegree(1) == 2 && base.getCardinality(0) == 3);
+  assert(!base.getProperties().weighted_hyperedges);
 
   // Counts, degrees and cardinalities.
   assert(H.getVertexCount() == 6);
