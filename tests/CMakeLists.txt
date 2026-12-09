@@ -289,3 +289,8 @@ set_tests_properties(
   csr_storage
   PROPERTIES ENVIRONMENT "${SYGRAPH_TEST_ENV}"
 )
+
+# Hypergraph module tests, built with the same flags and environment as the tests above.
+if (SYGRAPH_ENABLE_HYPERGRAPH)
+  add_subdirectory(hypergraph)
+endif()
