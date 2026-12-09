@@ -14,8 +14,12 @@
 
 #include <sygraph/sygraph.hpp>
 
+#include <sygraph/hypergraph/algorithms/bfs.hpp>
+#include <sygraph/hypergraph/algorithms/cc.hpp>
+#include <sygraph/hypergraph/algorithms/pr.hpp>
 #include <sygraph/hypergraph/build.hpp>
 #include <sygraph/hypergraph/convert.hpp>
+#include <sygraph/hypergraph/expand.hpp>
 #include <sygraph/hypergraph/hypergraph.hpp>
 #include <sygraph/hypergraph/incidence.hpp>
 #include <sygraph/hypergraph/io.hpp>
