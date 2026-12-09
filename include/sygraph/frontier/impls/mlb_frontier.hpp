@@ -67,7 +67,7 @@ class MLBDevice {
 public:
   using bitmap_type = B;
 
-  MLBDevice(size_t num_elems) : _num_elems(num_elems) {
+  MLBDevice(size_t num_elems) : _num_elems(static_cast<T>(num_elems)) {
     _range = sizeof(bitmap_type) * sygraph::types::detail::byte_size;
     _size[0] = (num_elems / _range) + static_cast<size_t>(num_elems % _range != 0);
 
@@ -76,14 +76,14 @@ public:
 
   SYCL_EXTERNAL inline uint32_t getBitmapSize() const { return _size[0]; }
 
-  SYCL_EXTERNAL inline uint32_t getNumElems() const { return _num_elems; }
+  SYCL_EXTERNAL inline T getNumElems() const { return _num_elems; }
 
   SYCL_EXTERNAL inline const uint32_t getBitmapRange() const { return _range; }
 
   SYCL_EXTERNAL inline bitmap_type* getData() const { return _data[0]; }
 
   /// @brief Inserts `idx` if `val` is true, removes it otherwise.
-  SYCL_EXTERNAL inline void set(uint32_t idx, bool val) const {
+  SYCL_EXTERNAL inline void set(T idx, bool val) const {
     if (val) {
       insert(idx);
     } else {
@@ -106,7 +106,7 @@ public:
   }
 
   /// @brief Atomically removes `idx` from the frontier (level 0 only). Always returns true.
-  SYCL_EXTERNAL inline bool remove(uint32_t idx) const {
+  SYCL_EXTERNAL inline bool remove(T idx) const {
     sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(_data[0][getBitmapIndex(idx)]);
     ref &= ~(static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (idx % _range)));
     return true;
@@ -119,7 +119,7 @@ public:
   SYCL_EXTERNAL inline void reset(uint32_t id) const { _data[id] = static_cast<bitmap_type>(0); }
 
   /// @brief Returns whether `idx` is in the frontier.
-  SYCL_EXTERNAL inline bool check(uint32_t idx) const { return _data[0][idx / _range] & (static_cast<bitmap_type>(1) << (idx % _range)); }
+  SYCL_EXTERNAL inline bool check(T idx) const { return _data[0][idx / _range] & (static_cast<bitmap_type>(1) << (idx % _range)); }
 
   SYCL_EXTERNAL inline bool empty() const {
     bitmap_type any = static_cast<bitmap_type>(0);
@@ -129,7 +129,8 @@ public:
 
   SYCL_EXTERNAL inline bool empty(uint32_t el_idx, uint16_t level) const { return _data[level][el_idx]; }
 
-  SYCL_EXTERNAL inline const uint32_t getBitmapIndex(uint32_t idx) const { return idx / _range; }
+  /// @brief Returns the index of the level-0 word that holds element `idx`.
+  SYCL_EXTERNAL inline const uint32_t getBitmapIndex(T idx) const { return static_cast<uint32_t>(idx / _range); }
 
   SYCL_EXTERNAL inline int* getOffsets() const { return _offsets; }
 
@@ -139,7 +140,7 @@ public:
 
   SYCL_EXTERNAL inline bitmap_type* getData(const uint level) const { return _data[level]; }
 
-  SYCL_EXTERNAL inline bool check(const uint level, uint32_t idx) const {
+  SYCL_EXTERNAL inline bool check(const uint level, T idx) const {
     return _data[level][idx / _range] & (static_cast<bitmap_type>(1) << (idx % _range));
   }
 
@@ -155,7 +156,7 @@ public:
 
 protected:
   uint _range;                ///< The range of the bitmap.
-  uint32_t _num_elems;        ///< The number of elements in the bitmap.
+  T _num_elems;               ///< The number of elements in the bitmap.
   uint32_t _size[Levels];     ///< The size of the bitmap.
   bitmap_type* _data[Levels]; ///< Pointer to the bitmap.
 

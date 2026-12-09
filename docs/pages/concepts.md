@@ -42,12 +42,15 @@ Graphs are parameterised by three types:
 | `edge_t` (`OffsetT`) | Edge identifier, row offset of the CSR | `unsigned int` |
 | `weight_t` (`ValueT`) | Edge weight | `float` |
 
-Note the template parameter order of the formats: `CSR<ValueT, IndexT, OffsetT>` and `COO<ValueT, IndexT, OffsetT>`.
+The template parameters come in two orders:
 
-@warning Use the **same 32-bit unsigned type** for `IndexT` and `OffsetT`, e.g.
-`formats::CSR<float, unsigned int, unsigned int>`. The device kernels address vertices and edges with 32-bit
-integers, and building a device graph from a CSR whose index and offset types differ does not compile. The defaults
-`types::index_t` and `types::offset_t` differ (`unsigned int` and `size_t`), so always spell out both types.
+- host formats and I/O put the weight first: `formats::CSR<ValueT, IndexT, OffsetT>`, `formats::COO<ValueT, IndexT, OffsetT>`
+  and the `io::` readers;
+- the graph layer follows vertex, edge, weight: `Graph<VertexT, EdgeT, WeightT>` and
+  `GraphCSR<Space, IndexT, OffsetT, ValueT>`.
+
+You normally only write the first order: graph::build::fromCSR() deduces the graph types from the CSR.
+Both formats expose the types they were built with as `value_t`, `index_t` and `offset_t`.
 
 ## Graphs
 
@@ -99,8 +102,9 @@ The graph object:
 
 - is **move-only**: keep it as `auto G = ...` and pass it by reference;
 - must not outlive its `sycl::queue`, and releases its device memory in its destructor;
-- answers host-side queries: `getVertexCount()`, `getEdgeCount()`, `getDegree(v)`, `getRowOffsets()`,
-  `getColumnIndices()`, `getValues()`, `getProperties()`, `getQueue()`.
+- answers host-side queries: `getVertexCount()`, `getEdgeCount()`, `getDegree(v)`, `getFirstEdge(v)`,
+  `getRowOffsets()`, `getColumnIndices()`, `getValues()`, `getProperties()`, `getQueue()`;
+- exposes its types as `vertex_t`, `edge_t` and `weight_t`, e.g. `decltype(G)::edge_t`.
 
 ### The device view
 
@@ -123,12 +127,16 @@ q.parallel_for(sycl::range<1>{G.getVertexCount()}, [=](sycl::id<1> v) {
 |--------------------|---------|
 | `getVertexCount()`, `getEdgeCount()` | Graph size |
 | `getDegree(v)` | Out-degree of `v` |
-| `getFirstNeighbor(v)` | Edge id of the first out-edge of `v` |
+| `getFirstEdge(v)` | Edge id of the first out-edge of `v` |
 | `begin(v)`, `end(v)` | Iterators over the neighbours of `v`; `*it` is the neighbour, `it.getIndex()` the edge id |
 | `getDestinationVertex(e)`, `getSourceVertex(e)` | Endpoints of edge `e` (`getSourceVertex` uses a binary search) |
 | `getEdgeWeight(e)` | Weight of edge `e` |
 | `getIntersectionCount(u, v, f)` | Number of common neighbours of `u` and `v`, calling `f(w)` for each (rows must be sorted) |
 | `getRowOffsets()`, `getColumnIndices()`, `getValues()` | Raw device pointers |
+
+`getFirstEdge(v)` returns an edge id, not a vertex: the out-edges of `v` are
+`[getFirstEdge(v), getFirstEdge(v) + getDegree(v))`, and its first neighbour is
+`getDestinationVertex(getFirstEdge(v))`. In 2026.1.0 and earlier this method was called `getFirstNeighbor()`.
 
 `G.getInverseDeviceGraph()` returns the same handle for the transposed graph (incoming edges).
 

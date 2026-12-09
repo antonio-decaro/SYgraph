@@ -22,9 +22,10 @@ template<sygraph::frontier::frontier_view IFW,
          sygraph::frontier::frontier_view OFW,
          sygraph::operators::direction Direction,
          typename InFrontierDevT,
-         typename OutFrontierDevT>
-struct BucketingContext : AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT> {
-  using Base = AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT>;
+         typename OutFrontierDevT,
+         typename VertexT>
+struct BucketingContext : AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT, VertexT> {
+  using Base = AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT, VertexT>;
   using Base::Base;
 
   SYCL_EXTERNAL inline AdvanceContextState init(sycl::nd_item<1>& item) const {
@@ -72,6 +73,9 @@ template<sygraph::frontier::frontier_view InFW,
          typename LambdaT>
 // Work-distribution kernel that maps bitmap entries to the most suitable execution granularity.
 struct BitmapKernel {
+  using vertex_t = typename GraphDevT::vertex_t;
+  using edge_t = typename GraphDevT::edge_t;
+
   // Entry point invoked by the SYCL runtime for each work-item.
   void operator()(sycl::nd_item<1> item) const {
     const size_t lid = item.get_local_linear_id();
@@ -88,7 +92,7 @@ struct BitmapKernel {
     sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> wg_tail{workgroup_reduce_tail[0]};
 
     while (context.needToProcess(state)) {
-      const auto assigned_vertex = context.getAssignedElement(state);
+      const auto assigned_vertex = static_cast<vertex_t>(context.getAssignedElement(state));
 
       // Reset local reductions so the group can classify work for this iteration.
       if (sgroup.leader()) { subgroup_reduce_tail[sgroup_id] = 0; }
@@ -195,9 +199,9 @@ struct BitmapKernel {
 
   template<typename WeightT, typename FlagAccessorT>
   SYCL_EXTERNAL inline bool processEdge(const AdvanceContextState& state,
-                                        const uint32_t vertex,
-                                        const uint32_t neighbor,
-                                        const uint32_t edge,
+                                        const vertex_t vertex,
+                                        const vertex_t neighbor,
+                                        const edge_t edge,
                                         const WeightT& weight,
                                         const FlagAccessorT& flags,
                                         const uint32_t flag_index) const {
@@ -251,7 +255,8 @@ sygraph::Event launchBitmapKernel(GraphT& graph, const InFrontierT& in, const Ou
   const sycl::event& dependency = launch.launch_config.dependency;
 
   using element_t = advance_element_t<InFW, GraphT>;
-  BucketingContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier)> context{
+  using vertex_t = typename decltype(launch.graph_dev)::vertex_t;
+  BucketingContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier), vertex_t> context{
       launch.num_nodes, launch.in_dev_frontier, launch.out_dev_frontier};
   const uint32_t max_num_subgroups = sygraph::detail::device::getMaxNumSubgroups(launch.q);
   using bitmap_kernel_t = BitmapKernel<InFW, OutFW, Direction, element_t, decltype(context), decltype(launch.graph_dev), LambdaT>;

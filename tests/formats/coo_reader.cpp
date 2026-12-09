@@ -6,14 +6,17 @@
 using sygraph::graph::Properties;
 using sygraph::tests::expectThrows;
 
-template<typename ValueT = uint, typename OffsetT = uint>
+template<typename ValueT = uint, typename IndexT = uint, typename OffsetT = uint>
 auto readCOO(const std::string& text, bool undirected = false, Properties* properties = nullptr) {
   std::istringstream stream(text);
-  return sygraph::io::coo::fromCOO<ValueT, uint, OffsetT>(stream, undirected, properties);
+  return sygraph::io::coo::fromCOO<ValueT, IndexT, OffsetT>(stream, undirected, properties);
 }
 
-template<typename CsrT, typename OffsetT, typename ValueT>
-void expectCSR(const CsrT& csr, const std::vector<OffsetT>& offsets, const std::vector<uint>& columns, const std::vector<ValueT>& values) {
+template<typename CsrT>
+void expectCSR(const CsrT& csr,
+               const std::vector<typename CsrT::offset_t>& offsets,
+               const std::vector<typename CsrT::index_t>& columns,
+               const std::vector<typename CsrT::value_t>& values) {
   assert(csr.getRowOffsets() == offsets);
   assert(csr.getColumnIndices() == columns);
   assert(csr.getValues() == values);
@@ -48,7 +51,7 @@ int main() {
   expectCSR(sygraph::io::csr::fromCOO(empty), std::vector<uint>{0, 0, 0, 0, 0}, {}, std::vector<uint>{});
 
   // Index and offset types may differ.
-  auto wide = readCOO<float, size_t>("3 3 2\n2 0 1.5\n0 2 0.5\n");
+  auto wide = readCOO<float, uint, size_t>("3 3 2\n2 0 1.5\n0 2 0.5\n");
   expectCSR(sygraph::io::csr::fromCOO(wide), std::vector<size_t>{0, 1, 1, 2}, {2, 0}, std::vector<float>{0.5f, 1.5f});
 
   // A COO built in code without a vertex count uses the largest index; an empty one has no vertices.
