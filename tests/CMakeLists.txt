@@ -15,6 +15,7 @@ add_executable(coo_reader formats/coo_reader.cpp)
 add_executable(csr_io formats/csr_io.cpp)
 add_executable(graph_build graph/graph.cpp)
 add_executable(graph_teardown graph/graph_teardown.cpp)
+add_executable(graph_mixed_types graph/mixed_types.cpp)
 add_executable(advance operators/advance.cpp)
 add_executable(advance_graph operators/advance_graph.cpp)
 add_executable(advance_pull operators/advance_pull.cpp)
@@ -232,6 +233,12 @@ add_test(
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+add_test(
+  NAME graph_mixed_types
+  COMMAND graph_mixed_types
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
 set_tests_properties(
   test_bitmap_frontier
   test_mlb_frontier
@@ -263,5 +270,6 @@ set_tests_properties(
   tc_algorithm
   bc_algorithm
   pr_algorithm
+  graph_mixed_types
   PROPERTIES ENVIRONMENT "${SYGRAPH_TEST_ENV}"
 )
