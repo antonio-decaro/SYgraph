@@ -169,6 +169,63 @@ sygraph::Event frontier(GraphT& graph,
 }
 
 /**
+ * @brief Pull advance from an explicit set of candidate destinations (rectangular pull).
+ *
+ * For every element `dst` in `candidates`, scans its in-edges on the inverse adjacency and calls
+ * `functor(dst, src, edge, weight)` on each one whose source `src` is in `in`; `dst` is inserted into `out` when the
+ * functor returns true. With `pull`, `dst` stops scanning after the first success; `pull_all` scans every in-edge.
+ *
+ * Unlike the overload without candidates, sources and destinations may live in different id spaces: `in` is sized
+ * by the sources (`graph.getVertexCount()`), `candidates` and `out` by the destinations (`getDestinationCount()` on a
+ * rectangular adjacency such as a hypergraph side view). On a square graph, passing the complement of `in` as
+ * `candidates` gives the same result as the plain pull.
+ *
+ * @code
+ * // Hyperedges not yet visited pull from the vertex frontier.
+ * advance::frontier<direction::pull, load_balancer::workgroup_mapped, frontier_view::vertex, frontier_view::vertex>(
+ *     H.vertices(), vertex_frontier, unvisited_hyperedges, hyperedge_frontier, functor).waitAndThrow();
+ * @endcode
+ *
+ * @tparam Direction `pull` or `pull_all`.
+ * @tparam Lb `workgroup_mapped` or `bucketing`.
+ * @tparam InView Must be `frontier_view::vertex`.
+ * @tparam OutView The view of the output frontier.
+ *
+ * @param graph The adjacency to traverse; its inverse adjacency is read.
+ * @param in The sources.
+ * @param candidates The destinations to visit.
+ * @param out The output frontier, in the destination id space.
+ * @param functor The functor applied to each edge: `bool(dst, src, edge, weight)`.
+ * @param expected_size As in the other overloads, applied to `candidates`.
+ */
+template<sygraph::operators::direction Direction,
+         sygraph::operators::load_balancer Lb,
+         frontier::frontier_view InView,
+         frontier::frontier_view OutView,
+         typename GraphT,
+         typename LambdaT,
+         typename T,
+         frontier::frontier_type FrontierType>
+sygraph::Event frontier(GraphT& graph,
+                        sygraph::frontier::Frontier<T, FrontierType>& in,
+                        sygraph::frontier::Frontier<T, FrontierType>& candidates,
+                        sygraph::frontier::Frontier<T, FrontierType>& out,
+                        LambdaT&& functor,
+                        frontier::size::frontier_size_t expected_size = sygraph::frontier::size::fetch_from_memory) {
+  static_assert(sygraph::operators::is_pull<Direction>(), "A candidates frontier is only meaningful for a pull advance.");
+  static_assert(InView == frontier::frontier_view::vertex, "A candidates frontier needs a vertex input view.");
+  if constexpr (Lb == sygraph::operators::load_balancer::workgroup_mapped) {
+    return sygraph::operators::advance::detail::workgroup_mapped::launchBitmapKernel<InView, OutView, Direction, T, true>(
+        graph, candidates, out, std::forward<LambdaT>(functor), expected_size, &in);
+  } else if constexpr (Lb == sygraph::operators::load_balancer::bucketing) {
+    return sygraph::operators::advance::detail::bucketing::launchBitmapKernel<InView, OutView, Direction, T, true>(
+        graph, candidates, out, std::forward<LambdaT>(functor), expected_size, &in);
+  } else {
+    throw std::runtime_error("Load balancer not implemented for a candidates pull");
+  }
+}
+
+/**
  * @brief Push advance over a frontier, collecting vertices into an output frontier.
  *
  * Same as the overload with an explicit `Direction`, with `Direction = direction::push`.

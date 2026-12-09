@@ -45,7 +45,7 @@ namespace intersection {
  *
  * @throws std::runtime_error If the frontier type is not implemented.
  */
-template<graph::detail::GraphConcept GraphT, typename T, sygraph::frontier::frontier_type FrontierType, typename LambdaT>
+template<graph::detail::TraversableConcept GraphT, typename T, sygraph::frontier::frontier_type FrontierType, typename LambdaT>
 sygraph::Event execute(GraphT& graph,
                        const sygraph::frontier::Frontier<T, FrontierType>& in1,
                        const sygraph::frontier::Frontier<T, FrontierType>& in2,

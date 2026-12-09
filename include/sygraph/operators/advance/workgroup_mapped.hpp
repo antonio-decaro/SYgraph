@@ -36,9 +36,10 @@ template<sygraph::frontier::frontier_view IFW,
          sygraph::frontier::frontier_view OFW,
          sygraph::operators::direction Direction,
          typename InFrontierDevT,
-         typename OutFrontierDevT>
-struct WorkgroupMappedContext : AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT> {
-  using Base = AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT>;
+         typename OutFrontierDevT,
+         bool Candidates = false>
+struct WorkgroupMappedContext : AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT, Candidates> {
+  using Base = AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT, Candidates>;
   using Base::Base;
 
   SYCL_EXTERNAL inline AdvanceContextState init(sycl::nd_item<1>& item) const {
@@ -178,20 +179,29 @@ template<sygraph::frontier::frontier_view InFW,
          sygraph::frontier::frontier_view OutFW,
          sygraph::operators::direction Direction,
          typename T,
-         graph::detail::GraphConcept GraphT,
+         bool Candidates = false,
+         graph::detail::TraversableConcept GraphT,
          typename InFrontierT,
          typename OutFrontierT,
          typename LambdaT>
-// Launch the mapped advance kernel for the requested frontier/configuration.
-sygraph::Event launchBitmapKernel(GraphT& graph, const InFrontierT& in, const OutFrontierT& out, LambdaT&& functor, int expected_size) {
-  auto launch = prepareAdvanceLaunch<InFW, Direction>(graph, in, out, expected_size);
+// Launch the mapped advance kernel for the requested frontier/configuration. With `Candidates`, `in` holds the candidate
+// destinations of a pull and `sources` the frontier their neighbours are checked against.
+sygraph::Event launchBitmapKernel(
+    GraphT& graph, const InFrontierT& in, const OutFrontierT& out, LambdaT&& functor, int expected_size, const InFrontierT* sources = nullptr) {
+  auto launch = prepareAdvanceLaunch<InFW, Direction, Candidates>(graph, in, out, expected_size);
   const sycl::range<1>& local_range = launch.launch_config.local;
   const sycl::range<1>& global_range = launch.launch_config.global;
   const sycl::event& dependency = launch.launch_config.dependency;
 
   using element_t = advance_element_t<InFW, GraphT>;
-  WorkgroupMappedContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier)> context{
-      launch.num_nodes, launch.in_dev_frontier, launch.out_dev_frontier};
+  using context_t = WorkgroupMappedContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier), Candidates>;
+  const context_t context = [&] {
+    if constexpr (Candidates) {
+      return context_t{launch.num_nodes, launch.in_dev_frontier, launch.out_dev_frontier, sources->getDeviceFrontier()};
+    } else {
+      return context_t{launch.num_nodes, launch.in_dev_frontier, launch.out_dev_frontier};
+    }
+  }();
   using bitmap_kernel_t = WorkgroupMappedBitmapKernel<InFW, OutFW, Direction, element_t, decltype(context), decltype(launch.graph_dev), LambdaT>;
 
   auto e = launch.q.submit([&](sycl::handler& cgh) {

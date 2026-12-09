@@ -44,7 +44,7 @@ concept ReducerT = std::same_as<T, sycl::plus<R>> || std::same_as<T, sycl::multi
  * @endcode
  *
  * @tparam FW The frontier view. Only `frontier_view::vertex` is supported.
- * @tparam GraphT The type of the graph, which must satisfy the GraphConcept.
+ * @tparam GraphT The type of the graph, which must satisfy TraversableConcept.
  * @tparam T The type of the elements in the frontier.
  * @tparam FrontierType The type of the frontier.
  * @tparam LambdaT The type of the functor to be executed.
@@ -57,7 +57,7 @@ concept ReducerT = std::same_as<T, sycl::plus<R>> || std::same_as<T, sycl::multi
  * @return An Event object representing the execution of the functor.
  * @throws std::runtime_error If `FW` is not `frontier_view::vertex` or `expected_size` has another value.
  */
-template<frontier::frontier_view FW, graph::detail::GraphConcept GraphT, typename T, typename LambdaT, frontier::frontier_type FT>
+template<frontier::frontier_view FW, graph::detail::TraversableConcept GraphT, typename T, typename LambdaT, frontier::frontier_type FT>
 sygraph::Event execute(GraphT& graph,
                        const sygraph::frontier::Frontier<T, FT>& frontier,
                        LambdaT&& functor,
@@ -79,7 +79,7 @@ sygraph::Event execute(GraphT& graph,
  *
  * @tparam FW The frontier view. Only `frontier_view::vertex` is supported.
  * @tparam ReductionOperator The reduction: `sycl::plus<R>`, `sycl::multiplies<R>`, `sycl::minimum<R>` or `sycl::maximum<R>`.
- * @tparam GraphT The type of the graph, which must satisfy the GraphConcept.
+ * @tparam GraphT The type of the graph, which must satisfy TraversableConcept.
  * @tparam T The type of the elements in the frontier.
  * @tparam R The type of the accumulator.
  * @tparam FT The type of the frontier.
@@ -96,7 +96,7 @@ sygraph::Event execute(GraphT& graph,
  */
 template<frontier::frontier_view FW,
          typename ReductionOperator,
-         graph::detail::GraphConcept GraphT,
+         graph::detail::TraversableConcept GraphT,
          typename T,
          typename R,
          frontier::frontier_type FT,

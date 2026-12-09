@@ -21,7 +21,7 @@ namespace operators {
 namespace filter {
 namespace detail {
 
-template<graph::detail::GraphConcept GraphT, typename InFrontierT>
+template<graph::detail::TraversableConcept GraphT, typename InFrontierT>
 sygraph::detail::kernel::LaunchConfig buildLaunchConfig(const GraphT& graph, const InFrontierT& in, int expected_size, sycl::queue& q) {
   sygraph::detail::kernel::LaunchConfig config{};
   auto in_dev_frontier = in.getDeviceFrontier();
@@ -47,7 +47,7 @@ sygraph::detail::kernel::LaunchConfig buildLaunchConfig(const GraphT& graph, con
   return config;
 }
 
-template<graph::detail::GraphConcept GraphT, typename T, sygraph::frontier::frontier_type FT, typename LambdaT>
+template<graph::detail::TraversableConcept GraphT, typename T, sygraph::frontier::frontier_type FT, typename LambdaT>
 sygraph::Event
 launchBitmapKernelExternal(GraphT& graph, const sygraph::frontier::Frontier<T, FT>& in, sygraph::frontier::Frontier<T, FT>& out, LambdaT&& functor) {
   if constexpr (FT != sygraph::frontier::frontier_type::bitmap && FT != sygraph::frontier::frontier_type::mlb) {
@@ -84,7 +84,7 @@ launchBitmapKernelExternal(GraphT& graph, const sygraph::frontier::Frontier<T, F
   return e;
 }
 
-template<graph::detail::GraphConcept GraphT, typename T, sygraph::frontier::frontier_type FT, typename LambdaT>
+template<graph::detail::TraversableConcept GraphT, typename T, sygraph::frontier::frontier_type FT, typename LambdaT>
 sygraph::Event launchBitmapKernelInplace(GraphT& graph, const sygraph::frontier::Frontier<T, FT>& frontier, LambdaT&& functor) {
   if constexpr (FT != sygraph::frontier::frontier_type::bitmap && FT != sygraph::frontier::frontier_type::mlb) {
     throw std::runtime_error("Invalid frontier type");

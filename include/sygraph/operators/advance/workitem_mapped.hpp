@@ -21,7 +21,7 @@ namespace detail {
 namespace workitem_mapped {
 
 
-template<graph::detail::GraphConcept GraphT, typename T, typename LambdaT>
+template<graph::detail::TraversableConcept GraphT, typename T, typename LambdaT>
 sygraph::Event frontier(GraphT& graph,
                         const sygraph::frontier::Frontier<T, sygraph::frontier::frontier_type::bitmap>& in,
                         const sygraph::frontier::Frontier<T, sygraph::frontier::frontier_type::bitmap>& out,

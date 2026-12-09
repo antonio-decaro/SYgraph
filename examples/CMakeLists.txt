@@ -30,6 +30,11 @@ add_executable(cc cc/cc.cpp)
 add_executable(pr pr/pr.cpp)
 add_executable(kcore kc/kcore.cpp)
 
+if (SYGRAPH_ENABLE_HYPERGRAPH)
+  add_executable(hyper_bfs hypergraph/hyper_bfs.cpp)
+  target_link_libraries(hyper_bfs PRIVATE sygraph_hypergraph)
+endif()
+
 set_property(DIRECTORY ${CMAKE_SOURCE_DIR}/ PROPERTY CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 get_directory_property(all_targets BUILDSYSTEM_TARGETS)

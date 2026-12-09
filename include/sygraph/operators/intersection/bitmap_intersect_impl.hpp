@@ -18,7 +18,7 @@ namespace operators {
 namespace intersection {
 namespace detail {
 
-template<graph::detail::GraphConcept GraphT, typename T, typename LambdaT>
+template<graph::detail::TraversableConcept GraphT, typename T, typename LambdaT>
 sygraph::Event bitmapExecute(GraphT& graph,
                              const sygraph::frontier::Frontier<T, sygraph::frontier::frontier_type::bitmap>& in1,
                              const sygraph::frontier::Frontier<T, sygraph::frontier::frontier_type::bitmap>& in2,

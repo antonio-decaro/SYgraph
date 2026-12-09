@@ -34,7 +34,7 @@ namespace filter {
  * Every element of the frontier for which `functor(element)` returns true is REMOVED from the frontier; the others are
  * kept. Note that this is the opposite of external(), which keeps the elements for which the functor returns true.
  *
- * @tparam GraphT The type of the graph, which must satisfy the GraphConcept.
+ * @tparam GraphT The type of the graph, which must satisfy TraversableConcept.
  * @tparam T The type of the elements in the frontier.
  * @tparam FrontierType The type of the frontier.
  * @tparam LambdaT The type of the functor to be applied.
@@ -45,7 +45,7 @@ namespace filter {
  *
  * @return An Event object representing the status of the filter operation.
  */
-template<graph::detail::GraphConcept GraphT, typename T, sygraph::frontier::frontier_type FrontierType, typename LambdaT>
+template<graph::detail::TraversableConcept GraphT, typename T, sygraph::frontier::frontier_type FrontierType, typename LambdaT>
 sygraph::Event inplace(GraphT& graph, const sygraph::frontier::Frontier<T, FrontierType>& frontier, LambdaT&& functor) {
   return sygraph::operators::filter::detail::launchBitmapKernelInplace(graph, frontier, functor);
 }
