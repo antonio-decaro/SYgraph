@@ -95,13 +95,17 @@ sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMatrix(std::istream& iss) {
  *
  * @param iss Input stream containing the Matrix Market data.
  * @param properties If not null, receives `directed = !symmetric` and `weighted = !pattern`.
+ * @param n_columns If null, the matrix must be square. If not null, a rectangular `general` matrix is accepted (for
+ *        instance a hypergraph incidence matrix) and its number of columns is written here.
  * @return CSR<ValueT, IndexT, OffsetT> An instance of the CSR class containing the matrix data in CSR format.
  *
  * @throws std::runtime_error if the banner is missing or invalid, the format, field or symmetry is unsupported, the
- * matrix is not square, an entry is malformed or out of range, or the number of entries differs from the size line.
+ * matrix is not square (unless `n_columns` is given) or is symmetric but not square, an entry is malformed or out of
+ * range, or the number of entries differs from the size line.
  */
 template<typename ValueT, typename IndexT, typename OffsetT>
-sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMM(std::istream& iss, sygraph::graph::Properties* properties = nullptr) {
+sygraph::formats::CSR<ValueT, IndexT, OffsetT>
+fromMM(std::istream& iss, sygraph::graph::Properties* properties = nullptr, size_t* n_columns = nullptr) {
   sygraph::io::detail::mm::Banner banner;
 
   size_t rows = 0, cols = 0, nnz = 0;
@@ -126,9 +130,10 @@ sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMM(std::istream& iss, sygraph
 
     if (!dimensions_read) {
       if (!(line_stream >> rows >> cols >> nnz)) { throw std::runtime_error("Malformed MatrixMarket size line: \"" + line + "\""); }
-      if (rows != cols) {
+      if (rows != cols && (n_columns == nullptr || banner.isSymmetric())) {
         throw std::runtime_error("The MatrixMarket matrix must be square, got " + std::to_string(rows) + "x" + std::to_string(cols));
       }
+      if (n_columns != nullptr) { *n_columns = cols; }
       dimensions_read = true;
       continue;
     }
@@ -201,6 +206,7 @@ sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMM(std::istream& iss, sygraph
  *
  * @param filename Name of the file containing the Matrix Market data.
  * @param properties If not null, receives `directed = !symmetric` and `weighted = !pattern`.
+ * @param n_columns If not null, a rectangular matrix is accepted and its number of columns is written here.
  * @return CSR<ValueT, IndexT, OffsetT> An instance of the CSR class containing the matrix data in CSR format.
  *
  * @throws std::runtime_error if the file cannot be opened, or for the same reasons as the stream overload.
@@ -208,11 +214,12 @@ sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMM(std::istream& iss, sygraph
  *       field are not supported.
  */
 template<typename ValueT, typename IndexT, typename OffsetT>
-sygraph::formats::CSR<ValueT, IndexT, OffsetT> fromMM(const std::string& filename, sygraph::graph::Properties* properties = nullptr) {
+sygraph::formats::CSR<ValueT, IndexT, OffsetT>
+fromMM(const std::string& filename, sygraph::graph::Properties* properties = nullptr, size_t* n_columns = nullptr) {
   std::ifstream file(filename);
   if (!file.is_open()) { throw std::runtime_error("Failed to open file: " + filename); }
 
-  return fromMM<ValueT, IndexT, OffsetT>(file, properties);
+  return fromMM<ValueT, IndexT, OffsetT>(file, properties, n_columns);
 }
 
 /**

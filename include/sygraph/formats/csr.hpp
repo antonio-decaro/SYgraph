@@ -5,6 +5,7 @@
 #pragma once
 #include <memory>
 #include <sycl/sycl.hpp>
+#include <stdexcept>
 #include <vector>
 
 #include <sygraph/utils/memory.hpp>
@@ -178,27 +179,42 @@ public:
    * @brief Returns the transpose (inverse adjacency) of the current CSR matrix.
    *
    * This method constructs a new CSR where rows and columns are swapped. It is mainly used to build
-   * the incoming-edge structure of a directed graph starting from its outgoing adjacency.
+   * the incoming-edge structure of a directed graph starting from its outgoing adjacency. The matrix is
+   * assumed square; use invert(n_cols) for a rectangular matrix.
    *
    * @return CSR<ValueT, IndexT, OffsetT> The transposed CSR matrix.
    */
-  CSR<ValueT, IndexT, OffsetT> invert() const {
+  CSR<ValueT, IndexT, OffsetT> invert() const { return invert(getRowOffsetsSize()); }
+
+  /**
+   * @brief Returns the transpose of a matrix with `n_cols` columns, which may differ from the number of rows.
+   *
+   * The result has `n_cols` rows. Its rows list the original row indices in increasing order, so the transpose
+   * of a CSR is sorted even when the original rows are not. For a hypergraph incidence matrix (vertices as rows,
+   * hyperedges as columns) the result is the CSC of the matrix, read as a CSR over hyperedges.
+   *
+   * @param n_cols The number of columns of this matrix.
+   * @return CSR<ValueT, IndexT, OffsetT> The transposed CSR matrix, with `n_cols` rows.
+   * @throws std::out_of_range if a column index is not below `n_cols`.
+   */
+  CSR<ValueT, IndexT, OffsetT> invert(IndexT n_cols) const {
     IndexT n_rows = getRowOffsetsSize();
     OffsetT n_nonzeros = getNumNonzeros();
 
-    std::vector<OffsetT> inv_row_offsets(static_cast<size_t>(n_rows) + 1, 0);
+    std::vector<OffsetT> inv_row_offsets(static_cast<size_t>(n_cols) + 1, 0);
     std::vector<IndexT> inv_column_indices(n_nonzeros);
     std::vector<ValueT> inv_values(n_nonzeros);
 
-    // Count incoming edges for each column to build row offsets of the inverted matrix
+    // Count the entries of each column to build the row offsets of the transpose
     for (OffsetT idx = 0; idx < n_nonzeros; ++idx) {
       IndexT column = _column_indices[idx];
+      if (column >= n_cols) { throw std::out_of_range("CSR::invert: column index out of range"); }
       inv_row_offsets[static_cast<size_t>(column) + 1]++;
     }
 
-    for (IndexT row = 0; row < n_rows; ++row) { inv_row_offsets[row + 1] += inv_row_offsets[row]; }
+    for (IndexT col = 0; col < n_cols; ++col) { inv_row_offsets[col + 1] += inv_row_offsets[col]; }
 
-    // Insert (col -> row) edges using the computed offsets
+    // Insert (col -> row) entries using the computed offsets
     std::vector<OffsetT> write_offsets = inv_row_offsets;
     for (IndexT row = 0; row < n_rows; ++row) {
       OffsetT row_start = _row_offsets[row];
