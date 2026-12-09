@@ -46,7 +46,7 @@ concept DeviceGraphConcept = requires(DeviceGraphT g) {
  * `getVertexCount()` is the number of rows of the device view: the elements an operator launches over and a frontier
  * built with `frontier_view::vertex` holds. `getEdgeCount()` is the number of stored entries.
  *
- * Graphs (`GraphCSR`) and hypergraph side views (`hypergraph::Hypergraph::vertices()` and `hyperedges()`) satisfy it.
+ * Graphs (`GraphCSR`) and hypergraph side views (`graph::detail::Hypergraph::vertices()` and `hyperedges()`) satisfy it.
  */
 template<typename T>
 concept TraversableConcept = requires(T& g) {

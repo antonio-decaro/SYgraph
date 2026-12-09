@@ -7,6 +7,7 @@
 // Include formats
 #include <sygraph/formats/coo.hpp>
 #include <sygraph/formats/csr.hpp>
+#include <sygraph/formats/incidence.hpp>
 
 // Include Frontier
 #include <sygraph/frontier/frontier.hpp>
@@ -20,6 +21,7 @@
 // Include IO
 #include <sygraph/io/read_coo.hpp>
 #include <sygraph/io/read_csr.hpp>
+#include <sygraph/io/read_incidence.hpp>
 
 // Include utils
 #include <sygraph/sycl/event.hpp>

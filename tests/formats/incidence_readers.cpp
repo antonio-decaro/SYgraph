@@ -1,11 +1,11 @@
-#include "fixtures.hpp"
+#include "hypergraph_fixtures.hpp"
 #include "test_utils.hpp"
 
 #include <sstream>
 #include <string>
 
 using namespace sygraph::tests::hyper;
-namespace hio = sygraph::hypergraph::io;
+namespace hio = sygraph::io::incidence;
 using sygraph::tests::expectThrows;
 
 template<typename IncidenceT>

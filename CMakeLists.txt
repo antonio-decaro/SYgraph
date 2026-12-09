@@ -14,14 +14,6 @@ set(CMAKE_CXX_FLAGS_DEBUG "-O0 -g -DDEBUG " CACHE STRING "Flags used by the comp
 
 add_library(sygraph INTERFACE)
 
-# Hypergraph module: header-only, under include/sygraph/hypergraph. It depends on the graph core, never the other way round.
-option(SYGRAPH_ENABLE_HYPERGRAPH "Provide the hypergraph module (target SYgraph::hypergraph), its tests and examples" ON)
-if (SYGRAPH_ENABLE_HYPERGRAPH)
-  add_library(sygraph_hypergraph INTERFACE)
-  target_link_libraries(sygraph_hypergraph INTERFACE sygraph)
-  add_library(SYgraph::hypergraph ALIAS sygraph_hypergraph)
-endif()
-
 include(${CMAKE_SOURCE_DIR}/cmake/DoxygenSetup.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/SetupOptions.cmake)
 
@@ -32,17 +24,10 @@ target_include_directories(sygraph INTERFACE
 )
 
 # Install library headers
-if (SYGRAPH_ENABLE_HYPERGRAPH)
-  install(DIRECTORY include/ DESTINATION include)
-else()
-  install(DIRECTORY include/ DESTINATION include PATTERN "hypergraph" EXCLUDE PATTERN "hypergraph.hpp" EXCLUDE)
-endif()
+install(DIRECTORY include/ DESTINATION include)
 
 # Install the interface library (header-only)
 install(TARGETS sygraph EXPORT SYgraphConfig)
-if (SYGRAPH_ENABLE_HYPERGRAPH)
-  install(TARGETS sygraph_hypergraph EXPORT SYgraphConfig)
-endif()
 
 # Export the configuration for find_package support
 include(CMakePackageConfigHelpers)

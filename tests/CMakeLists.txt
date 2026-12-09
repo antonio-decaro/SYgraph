@@ -34,6 +34,12 @@ add_executable(pr_algorithm algorithms/pr.cpp)
 add_executable(graph_concepts graph/concepts.cpp)
 add_executable(csr_rectangular formats/rectangular.cpp)
 add_executable(csr_storage graph/csr_storage.cpp)
+add_executable(incidence_readers formats/incidence_readers.cpp)
+add_executable(hypergraph_build graph/hypergraph.cpp)
+add_executable(hypergraph_bipartite graph/hypergraph_bipartite.cpp)
+add_executable(hypergraph_operators operators/hypergraph_operators.cpp)
+add_executable(advance_rectangular_pull operators/advance_rectangular_pull.cpp)
+add_executable(hypergraph_algorithms algorithms/hypergraph.cpp)
 
 get_directory_property(all_targets BUILDSYSTEM_TARGETS)
 
@@ -253,6 +259,42 @@ add_test(
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+add_test(
+  NAME incidence_readers
+  COMMAND incidence_readers
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME hypergraph_build
+  COMMAND hypergraph_build
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME hypergraph_bipartite
+  COMMAND hypergraph_bipartite
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME hypergraph_operators
+  COMMAND hypergraph_operators
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME advance_rectangular_pull
+  COMMAND advance_rectangular_pull
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME hypergraph_algorithms
+  COMMAND hypergraph_algorithms
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
 set_tests_properties(
   test_bitmap_frontier
   test_mlb_frontier
@@ -287,10 +329,11 @@ set_tests_properties(
   graph_concepts
   csr_rectangular
   csr_storage
+  incidence_readers
+  hypergraph_build
+  hypergraph_bipartite
+  hypergraph_operators
+  advance_rectangular_pull
+  hypergraph_algorithms
   PROPERTIES ENVIRONMENT "${SYGRAPH_TEST_ENV}"
 )
-
-# Hypergraph module tests, built with the same flags and environment as the tests above.
-if (SYGRAPH_ENABLE_HYPERGRAPH)
-  add_subdirectory(hypergraph)
-endif()

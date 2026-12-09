@@ -8,7 +8,7 @@
 
 #include <CLI/CLI.hpp>
 #include <sycl/sycl.hpp>
-#include <sygraph/hypergraph.hpp>
+#include <sygraph/sygraph.hpp>
 
 int main(int argc, char** argv) {
   std::string path;
@@ -26,15 +26,15 @@ int main(int argc, char** argv) {
   std::cerr << "[*] Device: " << q.get_device().get_info<sycl::info::device::name>() << std::endl;
 
   std::cerr << "[*] Reading " << path << std::endl;
-  auto incidence = sygraph::hypergraph::io::fromFile<float, uint, uint>(path);
-  auto H = sygraph::hypergraph::build::fromIncidence<sygraph::memory::space::device>(q, std::move(incidence));
+  auto incidence = sygraph::io::incidence::fromFile<float, uint, uint>(path);
+  auto H = sygraph::graph::build::fromIncidence<sygraph::memory::space::device>(q, std::move(incidence));
   std::cerr << "[*] " << H.getVertexCount() << " vertices, " << H.getHyperedgeCount() << " hyperedges, " << H.getPinCount() << " pins"
             << std::endl;
 
-  sygraph::hypergraph::algorithms::BFS bfs{H};
+  sygraph::algorithms::HypergraphBFS bfs{H};
   bfs.init(source);
   auto start = std::chrono::high_resolution_clock::now();
-  using bfs_direction = sygraph::hypergraph::algorithms::bfs_direction;
+  using bfs_direction = sygraph::algorithms::bfs_direction;
   auto d = direction == "pull" ? bfs_direction::pull : direction == "hybrid" ? bfs_direction::hybrid : bfs_direction::push;
   size_t levels = bfs.run(d, alpha);
   auto end = std::chrono::high_resolution_clock::now();

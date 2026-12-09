@@ -12,7 +12,8 @@
 #include <sygraph/graph/impls/graph_csr_device.hpp>
 
 namespace sygraph {
-namespace hypergraph {
+namespace graph {
+namespace detail {
 
 /**
  * @brief One side of a hypergraph, seen by the operators as an ordinary graph.
@@ -70,7 +71,8 @@ private:
   device_view_t _inverse{};
 };
 
-static_assert(graph::detail::TraversableConcept<SideView<uint32_t, uint32_t, float>>);
+static_assert(TraversableConcept<SideView<uint32_t, uint32_t, float>>);
 
-} // namespace hypergraph
+} // namespace detail
+} // namespace graph
 } // namespace sygraph

@@ -23,17 +23,13 @@ endif()
 link_libraries(sygraph CLI11::CLI11)
 
 add_executable(bfs bfs/bfs.cpp)
+add_executable(hyper_bfs bfs/hyper_bfs.cpp)
 add_executable(sssp sssp/sssp.cpp)
 add_executable(tc tc/tc.cpp)
 add_executable(bc bc/bc.cpp)
 add_executable(cc cc/cc.cpp)
 add_executable(pr pr/pr.cpp)
 add_executable(kcore kc/kcore.cpp)
-
-if (SYGRAPH_ENABLE_HYPERGRAPH)
-  add_executable(hyper_bfs hypergraph/hyper_bfs.cpp)
-  target_link_libraries(hyper_bfs PRIVATE sygraph_hypergraph)
-endif()
 
 set_property(DIRECTORY ${CMAKE_SOURCE_DIR}/ PROPERTY CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 

@@ -13,13 +13,14 @@
 
 #include <sygraph/formats/csr.hpp>
 #include <sygraph/graph/storage/csr_storage.hpp>
-#include <sygraph/hypergraph/incidence.hpp>
-#include <sygraph/hypergraph/properties.hpp>
-#include <sygraph/hypergraph/side_view.hpp>
+#include <sygraph/formats/incidence.hpp>
+#include <sygraph/graph/impls/side_view.hpp>
+#include <sygraph/graph/properties.hpp>
 #include <sygraph/utils/memory.hpp>
 
 namespace sygraph {
-namespace hypergraph {
+namespace graph {
+namespace detail {
 
 /**
  * @brief A hypergraph stored as its incidence matrix H (n vertices x m hyperedges), in CSR and in CSC form.
@@ -47,7 +48,7 @@ public:
   using edge_t = OffsetT;     ///< The type of pin ids.
   using weight_t = ValueT;    ///< The type of weights.
   using side_view_t = SideView<IndexT, OffsetT, ValueT>;
-  using incidence_t = Incidence<ValueT, IndexT, OffsetT>;
+  using incidence_t = formats::Incidence<ValueT, IndexT, OffsetT>;
 
   /**
    * @brief Copies the incidence matrix and its transpose to USM memory.
@@ -96,7 +97,7 @@ public:
 
   sycl::queue& getQueue() const { return _queue; }
 
-  const Properties& getProperties() const { return _properties; }
+  const HypergraphProperties& getProperties() const { return _properties; }
 
   /// @brief Number of vertices, n.
   size_t getVertexCount() const { return _incidence.getRowOffsetsSize(); }
@@ -126,7 +127,7 @@ private:
   using storage_t = graph::detail::CSRStorage<Space, IndexT, OffsetT, ValueT>;
 
   sycl::queue& _queue;
-  Properties _properties;
+  HypergraphProperties _properties;
   formats::CSR<ValueT, IndexT, OffsetT> _incidence;
   formats::CSR<ValueT, IndexT, OffsetT> _transposed;
   storage_t _vertex_storage;
@@ -136,5 +137,6 @@ private:
   ValueT* _hyperedge_weights = nullptr;
 };
 
-} // namespace hypergraph
+} // namespace detail
+} // namespace graph
 } // namespace sygraph

@@ -21,7 +21,7 @@ namespace detail {
  *
  * The matrix may be rectangular: the view's `getVertexCount()` is the number of rows, and column indices may range
  * over a different set (for instance hyperedges, for a hypergraph incidence matrix). Shared by GraphCSR, which owns one
- * (undirected) or two (directed) of them, and by hypergraph::Hypergraph, which owns two (the CSR and the CSC of H).
+ * (undirected) or two (directed) of them, and by graph::detail::Hypergraph, which owns two (the CSR and the CSC of H).
  *
  * Move-only. The arrays are freed when the storage is destroyed, so views taken from it must not outlive it.
  *

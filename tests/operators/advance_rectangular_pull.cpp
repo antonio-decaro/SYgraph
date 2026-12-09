@@ -1,7 +1,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include "fixtures.hpp"
+#include "hypergraph_fixtures.hpp"
 #include "test_utils.hpp"
 
 using namespace sygraph::tests::hyper;
@@ -23,7 +23,7 @@ std::vector<uint> members(const F& f, size_t n) {
 
 template<lb Lb>
 void testRectangularPull(sycl::queue& q) {
-  auto H = sygraph::hypergraph::build::fromIncidence<space::shared>(q, readSmall());
+  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, readSmall());
   auto vf = sygraph::frontier::makeFrontier<fv::vertex, ft::mlb>(q, H.vertices());
   auto cand = sygraph::frontier::makeFrontier<fv::vertex, ft::mlb>(q, H.hyperedges());
   auto ef = sygraph::frontier::makeFrontier<fv::vertex, ft::mlb>(q, H.hyperedges());
@@ -57,8 +57,8 @@ void testRectangularPull(sycl::queue& q) {
 
 // On a square graph, pulling with the complement of the frontier as candidates matches the plain pull.
 void testSquareEquivalence(sycl::queue& q) {
-  auto H = sygraph::hypergraph::build::fromIncidence<space::shared>(q, readSmall());
-  auto G = sygraph::hypergraph::toBipartiteGraph(H);
+  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, readSmall());
+  auto G = sygraph::graph::build::toBipartiteGraph(H);
   const size_t n = G.getVertexCount();
   auto in = sygraph::frontier::makeFrontier<fv::vertex, ft::mlb>(q, G);
   auto cand = sygraph::frontier::makeFrontier<fv::vertex, ft::mlb>(q, G);

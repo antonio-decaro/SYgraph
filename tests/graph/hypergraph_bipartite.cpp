@@ -1,4 +1,4 @@
-#include "fixtures.hpp"
+#include "hypergraph_fixtures.hpp"
 #include "test_utils.hpp"
 
 using namespace sygraph::tests::hyper;
@@ -6,9 +6,9 @@ using space = sygraph::memory::space;
 
 int main() {
   auto q = sygraph::tests::makeQueue();
-  auto H = sygraph::hypergraph::build::fromIncidence<space::shared>(q, readSmall());
+  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, readSmall());
 
-  auto G = sygraph::hypergraph::toBipartiteGraph(H);
+  auto G = sygraph::graph::build::toBipartiteGraph(H);
   assert(G.getVertexCount() == 10);
   assert(G.getEdgeCount() == 20);
   assert(!G.getProperties().directed);
