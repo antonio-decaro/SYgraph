@@ -13,7 +13,6 @@
 #include <vector>
 
 #include <sygraph/formats/csr.hpp>
-#include <sygraph/graph/properties.hpp>
 
 namespace sygraph {
 namespace formats {
@@ -23,7 +22,7 @@ namespace formats {
  *
  * H has one row per vertex and one column per hyperedge; row v lists the hyperedges that contain v, sorted. The CSR
  * values are the pin weights (1 when the hypergraph has none). This is what the readers in io/read_incidence.hpp produce
- * and what build::fromIncidence() consumes.
+ * and what build::fromIncidence() consumes. Like formats::CSR it holds data only: the properties travel separately.
  *
  * @tparam ValueT The type of the weights.
  * @tparam IndexT The type of vertex and hyperedge ids.
@@ -34,7 +33,6 @@ struct Incidence {
   formats::CSR<ValueT, IndexT, OffsetT> pins; ///< H as CSR: vertices are rows, hyperedges are columns.
   IndexT n_hyperedges = 0;                    ///< Number of columns of H.
   std::vector<ValueT> hyperedge_weights;      ///< Empty, or one weight per hyperedge.
-  graph::HypergraphProperties properties;                      ///< Which weights are meaningful.
 };
 
 /**
@@ -46,7 +44,6 @@ struct Incidence {
  * @param n_vertices Number of vertices (rows of H).
  * @param n_hyperedges Number of hyperedges (columns of H).
  * @param pins The pins; ids are 0-based.
- * @param properties Stored as is in the result.
  * @param hyperedge_weights Empty, or one weight per hyperedge.
  * @throws std::runtime_error if a pin is out of range or the weight vector has the wrong size.
  */
@@ -54,7 +51,6 @@ template<typename ValueT, typename IndexT, typename OffsetT>
 Incidence<ValueT, IndexT, OffsetT> fromPins(size_t n_vertices,
                                             size_t n_hyperedges,
                                             std::vector<std::tuple<IndexT, IndexT, ValueT>> pins,
-                                            graph::HypergraphProperties properties = {},
                                             std::vector<ValueT> hyperedge_weights = {}) {
   if (!hyperedge_weights.empty() && hyperedge_weights.size() != n_hyperedges) {
     throw std::runtime_error("Expected " + std::to_string(n_hyperedges) + " hyperedge weights, got " + std::to_string(hyperedge_weights.size()));
@@ -90,8 +86,6 @@ Incidence<ValueT, IndexT, OffsetT> fromPins(size_t n_vertices,
   result.pins = formats::CSR<ValueT, IndexT, OffsetT>(std::move(offsets), std::move(columns), std::move(values));
   result.n_hyperedges = static_cast<IndexT>(n_hyperedges);
   result.hyperedge_weights = std::move(hyperedge_weights);
-  result.properties = properties;
-  result.properties.weighted_hyperedges = properties.weighted_hyperedges || !result.hyperedge_weights.empty();
   return result;
 }
 

@@ -53,11 +53,12 @@ public:
 
   /**
    * @brief Copies the incidence matrix and its transpose to USM memory.
+   * @param properties The hypergraph's properties; `weighted_hyperedges` is also set when `incidence` carries weights.
    * @throws std::runtime_error if the hyperedge weights have the wrong size.
    * @throws std::out_of_range if a pin refers to a hyperedge not below `incidence.n_hyperedges`.
    */
-  HypergraphCSR(sycl::queue& q, incidence_t incidence)
-      : Hypergraph<IndexT, OffsetT, ValueT>(withHyperedgeWeights(incidence)), _queue(q), _incidence(std::move(incidence.pins)), _transposed(_incidence.invert(incidence.n_hyperedges)) {
+  HypergraphCSR(sycl::queue& q, incidence_t incidence, HypergraphProperties properties = {})
+      : Hypergraph<IndexT, OffsetT, ValueT>(withHyperedgeWeights(incidence, properties)), _queue(q), _incidence(std::move(incidence.pins)), _transposed(_incidence.invert(incidence.n_hyperedges)) {
     if (!incidence.hyperedge_weights.empty() && incidence.hyperedge_weights.size() != incidence.n_hyperedges) {
       throw std::runtime_error("HypergraphCSR: expected one weight per hyperedge");
     }
@@ -126,9 +127,8 @@ public:
 private:
   using storage_t = graph::detail::CSRStorage<Space, IndexT, OffsetT, ValueT>;
 
-  /// @brief The incidence's properties, with `weighted_hyperedges` set when it carries hyperedge weights.
-  static HypergraphProperties withHyperedgeWeights(const incidence_t& incidence) {
-    HypergraphProperties properties = incidence.properties;
+  /// @brief `properties`, with `weighted_hyperedges` set when the incidence carries hyperedge weights.
+  static HypergraphProperties withHyperedgeWeights(const incidence_t& incidence, HypergraphProperties properties) {
     if (!incidence.hyperedge_weights.empty()) { properties.weighted_hyperedges = true; }
     return properties;
   }

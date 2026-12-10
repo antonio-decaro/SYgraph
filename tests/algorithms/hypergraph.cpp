@@ -107,7 +107,7 @@ void testRandom(sycl::queue& q) {
   std::mt19937 rng(7);
   for (auto& w : hw) { w = 1.0f + static_cast<float>(rng() % 4); }
   sygraph::graph::HypergraphProperties props{.weighted_pins = false, .weighted_hyperedges = true};
-  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, sygraph::formats::fromPins<float, uint, uint>(n, m, pins, props, hw));
+  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, sygraph::formats::fromPins<float, uint, uint>(n, m, pins, hw), props);
   Cpu cpu{H};
 
   // BFS against the graph BFS on the bipartite graph (vertex distances are twice the levels).
