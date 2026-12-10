@@ -24,11 +24,9 @@ html.dark-mode {
   width: auto;
 }
 
-/* The logo has dark text; give it a light backdrop in dark mode. */
+/* Swap to the white-text logo in dark mode (copied next to this file via HTML_EXTRA_FILES). */
 html.dark-mode #projectlogo img {
-  background: #f5f7fa;
-  border-radius: 8px;
-  padding: 4px 8px;
+  content: url("sygraph-logo-dark.png");
 }
 
 #projectbrief {

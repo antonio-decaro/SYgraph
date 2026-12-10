@@ -76,7 +76,9 @@ if (SYGRAPH_DOCS)
   set(DOXYGEN_INPUT_FILES "${CMAKE_SOURCE_DIR}/docs/index.md ${CMAKE_SOURCE_DIR}/docs/pages/ ${CMAKE_SOURCE_DIR}/include/")
   # Absolute path: Doxygen runs from the build directory, where a bare "index.md" is not found.
   set(DOXYGEN_MAINPAGE "${CMAKE_SOURCE_DIR}/docs/index.md")
-  set(DOXYGEN_LOGO_PATH "${CMAKE_SOURCE_DIR}/docs/logo.png")
+  # Light-background logo by default; tweaks.css swaps in the dark-background one in dark mode.
+  set(DOXYGEN_LOGO_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-light.png")
+  set(DOXYGEN_LOGO_DARK_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-dark.png")
 
   # doxygen-awesome-css theme (sidebar-only variant with dark mode toggle).
   set(_awesome_dir "${CMAKE_SOURCE_DIR}/docs/doxygen-awesome")
@@ -90,7 +92,7 @@ ${CMAKE_SOURCE_DIR}/docs/tweaks.css")
       doxygen-awesome-fragment-copy-button.js
       doxygen-awesome-interactive-toc.js
       doxygen-awesome-paragraph-link.js)
-  set(DOXYGEN_EXTRA_FILES "")
+  set(DOXYGEN_EXTRA_FILES "${DOXYGEN_LOGO_DARK_PATH} ")
   set(_awesome_script_tags "")
   foreach(_script IN LISTS _awesome_scripts)
     string(APPEND DOXYGEN_EXTRA_FILES "${_awesome_dir}/${_script} ")
@@ -121,8 +123,6 @@ ${CMAKE_SOURCE_DIR}/docs/tweaks.css")
   string(REPLACE "</head>" "${_awesome_script_tags}</head>" _header "${_header}")
   set(DOXYGEN_HTML_HEADER "${CMAKE_BINARY_DIR}/doxygen-header.html")
   file(WRITE "${DOXYGEN_HTML_HEADER}" "${_header}")
-
-  file(COPY ${DOXYGEN_LOGO_PATH} DESTINATION ${CMAKE_BINARY_DIR}/docs)
 
   configure_file(${DOXYGEN_IN} ${DOXYGEN_OUT} @ONLY)
 

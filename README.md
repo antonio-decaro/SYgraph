@@ -3,7 +3,10 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 
-![Logo](/docs/logo.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sygraph-logo-dark.png">
+  <img alt="SYgraph" src="docs/images/sygraph-logo-light.png" width="400">
+</picture>
 
 SYgraph is a high-performance graph analytics framework built using [SYCL](https://www.khronos.org/sycl/) and C++20. It is designed for heterogeneous systems, allowing for optimized graph processing across various GPU backends, including support for Intel, AMD, and NVIDIA devices. By leveraging SYCL's abstraction, SYgraph aims to maximize hardware resource utilization, specifically optimizing for sparse dataset processing.
 
