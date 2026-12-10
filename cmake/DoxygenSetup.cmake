@@ -18,7 +18,12 @@ function(sygraph_resolve_doxygen out_executable)
 
   set(_doxygen_version "1.16.1")
   set(_archive_name "doxygen-${_doxygen_version}.linux.bin.tar.gz")
-  set(_archive_url "https://www.doxygen.nl/files/${_archive_name}")
+  # GitHub release assets are immutable and served from a CDN; doxygen.nl is kept as a fallback.
+  # Both mirrors serve the same file, verified against the pinned hash below.
+  string(REPLACE "." "_" _release_tag "Release_${_doxygen_version}")
+  set(_archive_urls
+      "https://github.com/doxygen/doxygen/releases/download/${_release_tag}/${_archive_name}"
+      "https://www.doxygen.nl/files/${_archive_name}")
   set(_archive_sha256 "a56f885d37e3aae08a99f638d17bbb381224c03a878d9e2dda4f9fa4baf1d8bd")
   set(_tools_dir "${CMAKE_BINARY_DIR}/tools")
   set(_archive_path "${_tools_dir}/${_archive_name}")
@@ -28,20 +33,29 @@ function(sygraph_resolve_doxygen out_executable)
 
   if (NOT EXISTS "${_archive_path}")
     message(STATUS "Doxygen not found. Downloading pinned Doxygen ${_doxygen_version} binary.")
-    file(
-      DOWNLOAD
-      "${_archive_url}"
-      "${_archive_path}"
-      EXPECTED_HASH "SHA256=${_archive_sha256}"
-      SHOW_PROGRESS
-      STATUS _download_status
-      TLS_VERIFY ON
-    )
-    list(GET _download_status 0 _download_code)
-    list(GET _download_status 1 _download_message)
-    if (NOT _download_code EQUAL 0)
+    set(_download_errors "")
+    foreach(_archive_url IN LISTS _archive_urls)
+      file(
+        DOWNLOAD
+        "${_archive_url}"
+        "${_archive_path}"
+        EXPECTED_HASH "SHA256=${_archive_sha256}"
+        STATUS _download_status
+        TLS_VERIFY ON
+      )
+      list(GET _download_status 0 _download_code)
+      list(GET _download_status 1 _download_message)
+      if (_download_code EQUAL 0)
+        break()
+      endif()
+      # Drop a partial or mismatching file so the next mirror (or the next configure) starts clean.
+      file(REMOVE "${_archive_path}")
+      message(STATUS "Doxygen download from ${_archive_url} failed: ${_download_message}")
+      string(APPEND _download_errors "\n  ${_archive_url}: ${_download_message}")
+    endforeach()
+    if (NOT EXISTS "${_archive_path}")
       message(FATAL_ERROR
-        "Failed to download Doxygen from ${_archive_url}: ${_download_message}. "
+        "Failed to download Doxygen ${_doxygen_version}:${_download_errors}\n"
         "Install Doxygen manually or configure with -DSYGRAPH_DOCS=OFF.")
     endif()
   endif()
