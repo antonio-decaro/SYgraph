@@ -6,6 +6,7 @@
 #include <iostream>
 #include <string>
 
+#include "../include/utils.hpp"
 #include <CLI/CLI.hpp>
 #include <sycl/sycl.hpp>
 #include <sygraph/sygraph.hpp>
@@ -15,8 +16,10 @@ int main(int argc, char** argv) {
   uint source = 0;
   std::string direction = "push";
   float alpha = 20.0f;
+  IncidenceOptions input;
   CLI::App app{"SYgraph hypergraph BFS example"};
-  app.add_option("hypergraph", path, "Input file: .hgr (hMETIS), .mtx (rows = vertices) or .pins (COO pin list)")->required();
+  app.add_option("hypergraph", path, "Input file: COO pin list by default; -m, -b, --hgr or the extension pick another format")->required();
+  configureIncidenceCLI(app, input);
   app.add_option("-s,--source", source, "Source vertex");
   app.add_option("--advance", direction, "Advance direction (push|pull|hybrid)")->check(CLI::IsMember({"push", "pull", "hybrid"}));
   app.add_option("--alpha", alpha, "Hybrid only: pull when the frontier holds more than side / alpha elements")->check(CLI::PositiveNumber);
@@ -26,8 +29,9 @@ int main(int argc, char** argv) {
   std::cerr << "[*] Device: " << q.get_device().get_info<sycl::info::device::name>() << std::endl;
 
   std::cerr << "[*] Reading " << path << std::endl;
-  auto incidence = sygraph::io::incidence::fromFile<float, uint, uint>(path);
-  auto H = sygraph::graph::build::fromIncidence<sygraph::memory::space::device>(q, std::move(incidence));
+  sygraph::graph::HypergraphProperties properties;
+  auto incidence = readIncidence<float, uint, uint>(path, input, &properties);
+  auto H = sygraph::graph::build::fromIncidence<sygraph::memory::space::device>(q, std::move(incidence), properties);
   std::cerr << "[*] " << H.getVertexCount() << " vertices, " << H.getHyperedgeCount() << " hyperedges, " << H.getPinCount() << " pins"
             << std::endl;
 

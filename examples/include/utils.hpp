@@ -5,6 +5,7 @@
 #pragma once
 
 #include <CLI/CLI.hpp>
+#include <cctype>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -94,6 +95,63 @@ sygraph::formats::CSR<ValueT, IndexT, OffsetT> readCSR(const GraphOptions& opts,
   }
 
   return csr;
+}
+
+/// @brief Input formats of a hypergraph, one per reader in sygraph::io::incidence.
+enum class IncidenceFormat { coo, matrix_market, hmetis, binary };
+
+/// @brief How the hypergraph examples read their input.
+struct IncidenceOptions {
+  bool binary_format = false; ///< -b: SYgraph binary incidence (io::incidence::toBinary).
+  bool matrix_market = false; ///< -m: rectangular MatrixMarket, rows are vertices.
+  bool hmetis = false;        ///< --hgr: hMETIS .hgr.
+};
+
+/// @brief Adds the input-format flags of the hypergraph examples: -b and -m as for graphs, plus --hgr. They exclude each other.
+inline void configureIncidenceCLI(CLI::App& app, IncidenceOptions& opts) {
+  auto* binary_flag = app.add_flag("-b,--binary", opts.binary_format, "Treat input as binary incidence format");
+  auto* matrix_flag = app.add_flag("-m,--matrix-market", opts.matrix_market, "Treat input as Matrix Market format (rows are vertices)");
+  auto* hgr_flag = app.add_flag("--hgr", opts.hmetis, "Treat input as hMETIS .hgr format");
+  binary_flag->excludes(matrix_flag)->excludes(hgr_flag);
+  matrix_flag->excludes(binary_flag)->excludes(hgr_flag);
+  hgr_flag->excludes(binary_flag)->excludes(matrix_flag);
+}
+
+/**
+ * @brief Tells which format a hypergraph file is in.
+ *
+ * An explicit flag wins. Without one, the extension decides (`.bin`, `.mtx`, `.hgr`, case-insensitive), and any other
+ * file is read as a COO pin list, the default text format, as for graphs.
+ */
+inline IncidenceFormat detectIncidenceFormat(const std::string& path, const IncidenceOptions& opts) {
+  if (opts.binary_format) { return IncidenceFormat::binary; }
+  if (opts.matrix_market) { return IncidenceFormat::matrix_market; }
+  if (opts.hmetis) { return IncidenceFormat::hmetis; }
+  const auto dot = path.find_last_of('.');
+  std::string ext = dot == std::string::npos ? "" : path.substr(dot + 1);
+  for (auto& c : ext) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+  if (ext == "bin") { return IncidenceFormat::binary; }
+  if (ext == "mtx") { return IncidenceFormat::matrix_market; }
+  if (ext == "hgr") { return IncidenceFormat::hmetis; }
+  return IncidenceFormat::coo;
+}
+
+/// @brief Reads a hypergraph with the reader that detectIncidenceFormat() picks. Exits with an error if the file cannot be opened.
+template<typename ValueT, typename IndexT, typename OffsetT>
+sygraph::formats::Incidence<ValueT, IndexT, OffsetT>
+readIncidence(const std::string& path, const IncidenceOptions& opts, sygraph::graph::HypergraphProperties* properties = nullptr) {
+  const auto format = detectIncidenceFormat(path, opts);
+  std::ifstream file(path, format == IncidenceFormat::binary ? std::ios::in | std::ios::binary : std::ios::in);
+  if (!file.is_open()) {
+    std::cerr << "Error: could not open file " << path << std::endl;
+    exit(1);
+  }
+  switch (format) {
+    case IncidenceFormat::binary: return sygraph::io::incidence::fromBinary<ValueT, IndexT, OffsetT>(file, properties);
+    case IncidenceFormat::matrix_market: return sygraph::io::incidence::fromMM<ValueT, IndexT, OffsetT>(file, properties);
+    case IncidenceFormat::hmetis: return sygraph::io::incidence::fromHgr<ValueT, IndexT, OffsetT>(file, properties);
+    default: return sygraph::io::incidence::fromCOO<ValueT, IndexT, OffsetT>(file, properties);
+  }
 }
 
 template<typename T>

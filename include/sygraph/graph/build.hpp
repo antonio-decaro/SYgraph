@@ -70,16 +70,21 @@ auto fromCSR(sycl::queue& q, sygraph::formats::CSR<ValueT, IndexT, OffsetT>&& cs
  * @brief Builds a hypergraph from its incidence matrix, as produced by the readers in io/read_incidence.hpp.
  *
  * The incidence is stored twice on the device: as CSR (vertex side) and CSC (hyperedge side). The result exposes them as
- * `vertices()` and `hyperedges()`, which every operator accepts like a graph.
+ * `vertices()` and `hyperedges()`, which every operator accepts like a graph. Mirrors fromCSR(): the reader reports the
+ * properties through its out-parameter, and they are passed here.
  *
  * @code
- * auto H = sygraph::graph::build::fromIncidence<sygraph::memory::space::device>(q, sygraph::io::incidence::fromHgr<float, uint, uint>(file));
+ * sygraph::graph::HypergraphProperties properties;
+ * auto incidence = sygraph::io::incidence::fromHgr<float, uint, uint>(file, &properties);
+ * auto H = sygraph::graph::build::fromIncidence<sygraph::memory::space::device>(q, std::move(incidence), properties);
  * @endcode
  */
 template<memory::space Space, typename ValueT, typename IndexT, typename OffsetT>
-auto fromIncidence(sycl::queue& q, sygraph::formats::Incidence<ValueT, IndexT, OffsetT> incidence) {
+auto fromIncidence(sycl::queue& q,
+                   sygraph::formats::Incidence<ValueT, IndexT, OffsetT> incidence,
+                   graph::HypergraphProperties properties = graph::HypergraphProperties()) {
   using HypergraphT = detail::HypergraphCSR<Space, IndexT, OffsetT, ValueT>;
-  return HypergraphT{q, std::move(incidence)};
+  return HypergraphT{q, std::move(incidence), properties};
 }
 
 /**
