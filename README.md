@@ -46,6 +46,41 @@ Then link the `sygraph` CMake target and include `<sygraph/sygraph.hpp>`. Exampl
 [Getting Started](https://antonio-decaro.github.io/SYgraph/getting_started.html) and
 [Configuration](https://antonio-decaro.github.io/SYgraph/configuration.html) pages.
 
+## Citation
+
+If you use SYgraph in your work, please cite the following articles:
+
+- A. De Caro, G. Cordasco, B. Cosenza. *SYgraph: A Portable Heterogeneous Graph Analytics Framework for GPUs.*
+  Proceedings of the 54th International Conference on Parallel Processing (ICPP '25), ACM, 2025, pp. 268–277.
+  [doi:10.1145/3754598.3754615](https://doi.org/10.1145/3754598.3754615)
+- A. De Caro, B. Cosenza. *SYgraph: Efficient Data Layout for Heterogeneous Parallel Graph Analytics.*
+  Proceedings of the 13th International Workshop on OpenCL and SYCL (IWOCL '25), ACM, 2025, pp. 1–2.
+  [doi:10.1145/3731125.3731132](https://doi.org/10.1145/3731125.3731132)
+
+```bibtex
+@inproceedings{DeCaro2025SYgraphICPP,
+  title     = {SYgraph: A Portable Heterogeneous Graph Analytics Framework for GPUs},
+  author    = {De Caro, Antonio and Cordasco, Gennaro and Cosenza, Biagio},
+  booktitle = {Proceedings of the 54th International Conference on Parallel Processing},
+  series    = {ICPP '25},
+  publisher = {ACM},
+  year      = {2025},
+  pages     = {268--277},
+  doi       = {10.1145/3754598.3754615}
+}
+
+@inproceedings{DeCaro2025SYgraphIWOCL,
+  title     = {SYgraph: Efficient Data Layout for Heterogeneous Parallel Graph Analytics},
+  author    = {De Caro, Antonio and Cosenza, Biagio},
+  booktitle = {Proceedings of the 13th International Workshop on OpenCL and SYCL},
+  series    = {IWOCL '25},
+  publisher = {ACM},
+  year      = {2025},
+  pages     = {1--2},
+  doi       = {10.1145/3731125.3731132}
+}
+```
+
 ## Contributing
 
 We welcome contributions! Fork the repository and open a pull request against the `develop` branch. Please test your
