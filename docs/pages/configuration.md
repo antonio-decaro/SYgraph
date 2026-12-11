@@ -7,7 +7,6 @@
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `SYGRAPH_BITMAP_SIZE` | Integer | `32` | Frontier bitmap word size in bits: `32` or `64`. Defines `BITMAP_SIZE`. |
-| `SYGRAPH_CU_SIZE` | Integer | `512` | Work-group size of the operator kernels. Defines `CU_SIZE`. |
 | `SYGRAPH_ENABLE_PROFILING` | Boolean | `OFF` | Records operator kernel events for `sygraph::Profiler`. Defines `ENABLE_PROFILING`. |
 | `SYGRAPH_ENABLE_PREFETCH` | Boolean | `OFF` | Prefetches `shared` USM allocations to the device when they are made. Defines `ENABLE_PREFETCH`. |
 | `SYGRAPH_BUILD_EXAMPLES` | Boolean | `OFF` | Builds the command-line examples into `build/bin`. |
@@ -16,8 +15,8 @@
 | `GRAPH_LOCATION` | String | `device` | Examples only: memory space of the graph, `host`, `device` or `shared`. |
 | `ARCH` | String | empty | Examples and tests only: ahead-of-time target passed to `-fsycl-targets`, e.g. `nvidia_gpu_sm_80`, `spir64`, `amd_gpu_gfx90a`. |
 
-The four `SYGRAPH_*` library options become `INTERFACE` compile definitions of the `sygraph` target. Every target
-that links `sygraph` gets them. Without CMake, define them yourself (`-DBITMAP_SIZE=32 -DCU_SIZE=512`).
+The three `SYGRAPH_*` library options become `INTERFACE` compile definitions of the `sygraph` target. Every target
+that links `sygraph` gets them. Without CMake, define them yourself (e.g. `-DBITMAP_SIZE=32`).
 
 ## Tuning for the device
 
@@ -33,11 +32,22 @@ to the device's sub-group size:
 | AMD GPUs (CDNA, GCN) | 64 | `64` |
 | AMD GPUs (RDNA) | 32 (wave32) | `32` |
 
-### `CU_SIZE`
+### Work-group size
 
-The work-group size of the advance kernels. It must not exceed the device's maximum work-group size
-(`sycl::info::device::max_work_group_size`), and should be a multiple of the sub-group size. `512` works well on
-current GPUs. Try `256` or `1024` when tuning for a specific device.
+The work-group size of the operator and frontier kernels is a runtime setting, 512 by default:
+
+```cpp
+#include <sygraph/sygraph.hpp>
+
+sygraph::config::setWorkGroupSize(256); // applies to every kernel launched afterwards
+```
+
+The examples expose it as `-w, --wg-size`. The value must not exceed the device's maximum work-group size
+(`sycl::info::device::max_work_group_size`) and must be a multiple of its sub-group size. It is checked against the
+device the first time a kernel uses it, and `std::invalid_argument` is thrown if it does not fit. The multi-level
+bitmap frontier uses `work-group size × BITMAP_SIZE × 4` bytes of local memory per work-group, so large sizes with
+64-bit bitmaps may not fit on every device. `512` works well on current GPUs. Try `256` or `1024` when tuning for a
+specific device.
 
 ### Graph location
 

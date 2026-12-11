@@ -11,6 +11,7 @@
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/config.hpp>
+#include <sygraph/utils/config.hpp>
 #include <sygraph/utils/device.hpp>
 #include <sygraph/utils/kernel.hpp>
 #include <sygraph/utils/types.hpp>
@@ -131,7 +132,7 @@ buildAdvanceLaunchConfig(GraphT& graph, const InFrontierT& in, bool pull_advance
 
     config.global = {sygraph::detail::kernel::ensureLocalMultiple(requested_global, config.local[0])};
   } else if constexpr (InFW == sygraph::frontier::frontier_view::graph) {
-    config.local = {types::detail::COMPUTE_UNIT_SIZE};
+    config.local = {sygraph::config::getWorkGroupSize(q)};
     const size_t requested_global = graph.getVertexCount();
     config.global = {sygraph::detail::kernel::ensureLocalMultiple(requested_global, config.local[0])};
   } else {
@@ -157,7 +158,7 @@ inline auto prepareAdvanceLaunch(GraphT& graph, const InFrontierT& in, const Out
   auto graph_dev = graph.getDeviceGraph();
   if constexpr (sygraph::operators::is_pull<Direction>()) { graph_dev = graph.getInverseDeviceGraph(); }
 
-  const size_t coarsening_factor = types::detail::COMPUTE_UNIT_SIZE / sygraph::detail::device::getSubgroupSize(q);
+  const size_t coarsening_factor = sygraph::config::getWorkGroupSize(q) / sygraph::detail::device::getSubgroupSize(q);
   const bool pull_advance = sygraph::operators::is_pull<Direction>();
   auto launch_config = buildAdvanceLaunchConfig<InFW>(graph, in, pull_advance, expected_size, coarsening_factor, q);
 
