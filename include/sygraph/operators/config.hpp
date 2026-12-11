@@ -50,6 +50,8 @@ using frontier_size_t = int;
 
 /// @brief Read the number of active frontier words from the device. Exact, but requires a device-to-host copy.
 constexpr frontier_size_t fetch_from_memory = -1;
+/// @brief Like `fetch_from_memory`, but the MLB input frontier's active list is used as it is, without rebuilding it.
+constexpr frontier_size_t reuse_active_list = -2;
 /// @brief Launch one work-group per compute unit; the work-groups loop over the frontier. No copy needed.
 constexpr frontier_size_t infer_from_device = 0;
 

@@ -58,6 +58,10 @@ void runPush(sycl::queue& q, GraphT& graph, const csr_t& csr, PredT pred, size::
   auto in = sygraph::frontier::makeFrontier<frontier_view::vertex, FT>(q, graph);
   auto out = sygraph::frontier::makeFrontier<frontier_view::vertex, FT>(q, graph);
   insertWhere(q, in, pred);
+  // reuse_active_list promises a current list: build it the way an earlier operator would.
+  if constexpr (FT == frontier_type::mlb) {
+    if (expected_size == size::reuse_active_list) { in.computeActiveFrontier().wait(); }
+  }
 
   Calls calls{q, csr.getNumNonzeros()};
   auto* count = calls.count;
@@ -107,6 +111,7 @@ void runAll(sycl::queue& q, GraphT& graph, const csr_t& csr) {
   for (auto expected_size : {size::fetch_from_memory, size::infer_from_device, 1, static_cast<int>(3 * n)}) {
     runPush<Lb, FT>(q, graph, csr, pattern, expected_size);
   }
+  if constexpr (FT == frontier_type::mlb) { runPush<Lb, FT>(q, graph, csr, pattern, size::reuse_active_list); }
   runPush<Lb, FT>(q, graph, csr, [](size_t) { return true; }, size::fetch_from_memory);
   runPush<Lb, FT>(q, graph, csr, [](size_t) { return false; }, size::fetch_from_memory);
 }

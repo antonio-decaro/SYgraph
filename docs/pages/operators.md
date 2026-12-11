@@ -66,7 +66,28 @@ ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, f
 |-------|---------|
 | `frontier::size::fetch_from_memory` (default) | Read the number of active bitmap words from the device. Costs one small device-to-host copy. |
 | `frontier::size::infer_from_device` | Launch one work-group per compute unit. The work-groups loop over the frontier, and no copy is needed. |
+| `frontier::size::reuse_active_list` | Like `fetch_from_memory`, but skips rebuilding the input frontier's list of active words. Push only, `mlb` only. |
 | a positive integer | Use this global size. |
+
+Before it launches, the advance rebuilds the `mlb` input frontier's list of active words with
+`computeActiveFrontier()` (see @ref frontiers). Another operator that reads the same frontier, such as
+`compute::reduce`, rebuilds the same list. When such an operator ran on the frontier and nothing was inserted into it
+since, pass `frontier::size::reuse_active_list` to skip the second rebuild:
+
+```cpp
+// The reduce builds the active list of `out`...
+ops::compute::reduce<frontier_view::vertex, sycl::plus<size_t>>(G, out, degree, [=](auto v, auto& acc) { acc += g_dev.getDegree(v); })
+    .waitAndThrow();
+sygraph::frontier::swap(in, out);
+out.clear();
+// ...which, after the swap, is still current for `in`: the advance reuses it.
+ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, frontier_view::vertex>(
+    G, in, out, functor, sygraph::frontier::size::reuse_active_list);
+```
+
+The caller is responsible for the list being current: if elements were inserted after it was built, the advance misses
+the words that were not in it. Hybrid BFS uses this when its direction heuristic, which reduces over the new frontier,
+keeps the next step in push.
 
 To visit edges without producing an output frontier, use the three-argument overload:
 
@@ -257,8 +278,8 @@ inside an advance functor.
 
 | Operator | Frontier type | Notes |
 |----------|---------------|-------|
-| `advance::frontier` (push) | mlb (or bitmap with `workitem_mapped`) | |
-| `advance::frontier` (pull, pull_all) | mlb | `workgroup_mapped` or `bucketing` only |
+| `advance::frontier` (push) | mlb (or bitmap with `workitem_mapped`) | `reuse_active_list` with mlb only |
+| `advance::frontier` (pull, pull_all) | mlb | `workgroup_mapped` or `bucketing` only; no `reuse_active_list` |
 | `advance::vertices` | — (output: mlb) | push only; `workgroup_mapped` or `bucketing` |
 | `filter::external`, `filter::inplace` | mlb | |
 | `compute::execute`, `compute::reduce` | mlb | `frontier_view::vertex` only, default `expected_size` only |

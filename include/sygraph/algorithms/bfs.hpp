@@ -197,7 +197,7 @@ public:
 
     sygraph::Event e;
 
-    auto push_step = [&]() {
+    auto push_step = [&](sygraph::frontier::size::frontier_size_t expected_size) {
       return sygraph::operators::advance::frontier<load_balance_t::workgroup_mapped, frontier_view_t::vertex, frontier_view_t::vertex>(
           G,
           in_frontier,
@@ -211,7 +211,7 @@ public:
             }
             return false;
           },
-          sygraph::frontier::size::fetch_from_memory);
+          expected_size);
     };
 
     auto pull_step = [&]() {
@@ -235,9 +235,13 @@ public:
     size_t n_push_step = 0;
     size_t n_pull_step = 0;
 
+    // Set when the hybrid heuristic built the active list of the next input frontier (its degree reduction reads it),
+    // so the next push advance can skip rebuilding the same list.
+    bool list_current = false;
+
     while (!in_frontier.empty()) {
       if (push) {
-        e = push_step();
+        e = push_step(list_current ? sygraph::frontier::size::reuse_active_list : sygraph::frontier::size::fetch_from_memory);
         details.push_steps.insert(iter);
       } else {
         e = pull_step();
@@ -247,7 +251,9 @@ public:
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "advance");
 #endif
+      const bool was_push = push;
       evaluateHeuristic(alpha, beta, out_frontier, direction, push);
+      list_current = direction == bfs_direction::hybrid && was_push && push;
       sygraph::frontier::swap(in_frontier, out_frontier);
       out_frontier.clear();
       iter++;

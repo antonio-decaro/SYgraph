@@ -104,7 +104,11 @@ buildAdvanceLaunchConfig(GraphT& graph, const InFrontierT& in, bool pull_advance
     config.local = {bitmap_range * coarsening_factor};
     uint32_t active_size = 0;
     if constexpr (requires { in.computeActiveFrontier(pull_advance); }) {
-      config.dependency = in.computeActiveFrontier(pull_advance);
+      if (expected_size == frontier::size::reuse_active_list) {
+        if (pull_advance) { throw std::runtime_error("frontier::size::reuse_active_list applies to the push advance only"); }
+      } else {
+        config.dependency = in.computeActiveFrontier(pull_advance);
+      }
     } else {
       active_size = static_cast<uint32_t>(in.computeActiveFrontier());
     }
@@ -116,7 +120,7 @@ buildAdvanceLaunchConfig(GraphT& graph, const InFrontierT& in, bool pull_advance
       // `coarsening_factor` is already encoded in the work-group width:
       // each work-group covers `coarsening_factor` bitmap-offset integers.
       requested_global = config.local[0] * sygraph::detail::device::getNumComputeUnits(q);
-    } else if (expected_size == frontier::size::fetch_from_memory) {
+    } else if (expected_size == frontier::size::fetch_from_memory || expected_size == frontier::size::reuse_active_list) {
       if constexpr (requires { in.computeActiveFrontier(pull_advance); }) {
         config.dependency.wait_and_throw();
         auto copy_e = q.copy(in_dev_frontier.getOffsetsSize(), &active_size, 1);
