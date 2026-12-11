@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include <optional>
+
 #include "sygraph/operators/config.hpp"
 #include <sycl/sycl.hpp>
 
@@ -164,9 +166,11 @@ public:
    * Blocks until the search completes.
    *
    * @param direction The direction of the BFS traversal (push, pull, or hybrid).
-   * @param alpha Hybrid only: switch from push to pull when the out-degree of the frontier exceeds
-   *              `unexplored_edges / alpha`.
-   * @param beta Hybrid only: switch from pull back to push when the frontier holds fewer than `n / beta` vertices.
+   * @param alpha Hybrid only: switch from push to pull when the frontier's out-edges exceed `unexplored / alpha`, where
+   *              `unexplored` counts the in-edges of the unvisited vertices (what a pull step reads), and the frontier's
+   *              out-edges grew since the previous level.
+   * @param beta Hybrid only: switch from pull back to push when the frontier holds fewer than `n / beta` vertices and
+   *             shrank since the previous level.
    * @return The number of levels, and which levels ran as push or pull.
    * @throws std::runtime_error if the BFS instance is not initialized.
    */
@@ -191,6 +195,20 @@ public:
 
     in_frontier.insert(source);
 
+    // Pull steps read the visited vertices (every level so far) as their input frontier instead of the current level:
+    // the advance then scans only the unvisited vertices, and its candidate list (the words of `visited` that are not
+    // full yet) shrinks as the search advances. The sources it accepts are unchanged: in a level-synchronous BFS, a
+    // visited in-neighbour of an unvisited vertex is necessarily on the current level (one on an earlier level would
+    // already have reached it). The pull functor's `distances[dst] == iter` check rejects the vertices reached earlier
+    // in the same step. Push-only searches never pull, so they do not track it.
+    const bool track_visited = direction != bfs_direction::push;
+    std::optional<decltype(in_frontier)> visited;
+    if (track_visited) {
+      visited.emplace(sygraph::frontier::makeFrontier<frontier_view_t::vertex, frontier_impl_t::mlb>(queue, G));
+      visited->insert(source);
+    }
+    auto visited_dev = track_visited ? visited->getDeviceFrontier() : in_frontier.getDeviceFrontier();
+
     size_t size = G.getVertexCount();
     auto g_device = G.getDeviceGraph();
     int iter = 0;
@@ -207,6 +225,7 @@ public:
               distances[dst] = iter + 1;
               // Several sources may race here; any of them is a valid parent (all are at distance iter).
               parents[dst] = src;
+              if (track_visited) { visited_dev.insert(dst); }
               return true;
             }
             return false;
@@ -218,12 +237,13 @@ public:
       return sygraph::operators::advance::
           frontier<direction_t::pull, load_balance_t::workgroup_mapped, frontier_view_t::vertex, frontier_view_t::vertex>(
               G,
-              in_frontier,
+              *visited,
               out_frontier,
               [=](auto src, auto dst, auto edge, auto weight) -> bool {
                 if (distances[src] == size + 1 && distances[dst] == iter) {
                   distances[src] = iter + 1;
                   parents[src] = dst;
+                  visited_dev.insert(src);
                   return true;
                 }
                 return false;
@@ -232,8 +252,14 @@ public:
     };
 
     bool push = direction != bfs_direction::pull;
-    size_t n_push_step = 0;
-    size_t n_pull_step = 0;
+    const bool hybrid = direction == bfs_direction::hybrid;
+
+    // Hybrid state. `unexplored` is kept as a running total instead of being recomputed over the whole graph at every
+    // level: it starts as every in-edge and loses the in-edges of each level's newly visited vertices.
+    size_t unexplored = 0;
+    size_t prev_out_edges = 0;    // the previous frontier's out-edges, to tell whether the frontier is growing
+    size_t prev_frontier_size = 0; // the previous frontier's size, while pulling
+    if (hybrid) { unexplored = G.getEdgeCount() - fetchFrontierDegrees(in_frontier).in; }
 
     // Set when the hybrid heuristic built the active list of the next input frontier (its degree reduction reads it),
     // so the next push advance can skip rebuilding the same list.
@@ -251,9 +277,23 @@ public:
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "advance");
 #endif
-      const bool was_push = push;
-      evaluateHeuristic(alpha, beta, out_frontier, direction, push);
-      list_current = direction == bfs_direction::hybrid && was_push && push;
+      if (hybrid) {
+        const auto degrees = fetchFrontierDegrees(out_frontier);
+        unexplored -= degrees.in;
+        if (push) {
+          if (degrees.out > unexplored / alpha && degrees.out > prev_out_edges) {
+            push = false;
+            prev_frontier_size = out_frontier.size();
+          }
+        } else {
+          const size_t frontier_size = out_frontier.size();
+          if (frontier_size < prev_frontier_size && frontier_size < G.getVertexCount() / beta) { push = true; }
+          prev_frontier_size = frontier_size;
+        }
+        prev_out_edges = degrees.out;
+      }
+      // The degree reduction built the next input frontier's active list.
+      list_current = hybrid && push;
       sygraph::frontier::swap(in_frontier, out_frontier);
       out_frontier.clear();
       iter++;
@@ -321,72 +361,48 @@ private:
   GraphType& _g;
   std::unique_ptr<detail::BFSInstance<GraphType>> _instance;
 
-  template<typename F>
-  size_t fetchFrontierDegree(const F& frontier) {
-    size_t total_degree = 0;
-    auto& G = _instance->G;
-    auto g_device = G.getDeviceGraph();
+  /// Out- and in-degree sums over a frontier's vertices.
+  struct FrontierDegrees {
+    size_t out = 0; ///< Edges a push step from this frontier reads.
+    size_t in = 0;  ///< In-edges of these vertices: what pull steps no longer read once they are visited.
+  };
 
-    auto e = sygraph::operators::compute::reduce<sygraph::frontier::frontier_view::vertex, sycl::plus<size_t>>(
-        G, frontier, total_degree, [=](auto v, auto& accumulator) { accumulator += g_device.getDegree(v); });
-    e.waitAndThrow();
+  /**
+   * @brief Sums the out- and in-degrees of a frontier's vertices.
+   *
+   * Both sums are at most the edge count, so when it fits in 32 bits one reduction computes both, packed in the two
+   * halves of a 64-bit accumulator; larger graphs use one reduction per sum.
+   */
+  template<typename F>
+  FrontierDegrees fetchFrontierDegrees(const F& frontier) {
+    auto& G = _instance->G;
+    auto out_graph = G.getDeviceGraph();
+    auto in_graph = G.getInverseDeviceGraph();
+    using frontier_view_t = sygraph::frontier::frontier_view;
+    FrontierDegrees degrees;
+
+    auto reduce = [&](uint64_t& acc, auto&& functor) {
+      auto e = sygraph::operators::compute::reduce<frontier_view_t::vertex, sycl::plus<uint64_t>>(G, frontier, acc, functor);
+      e.waitAndThrow();
 #ifdef ENABLE_PROFILING
-    sygraph::Profiler::addEvent(e, "computeFrontierDegree");
+      sygraph::Profiler::addEvent(e, "computeFrontierDegree");
 #endif
-    return total_degree;
-  }
+    };
 
-  uint32_t fetchUnexploredDegree() {
-    auto& G = _instance->G;
-    sycl::queue& queue = G.getQueue();
-    auto g_device = G.getDeviceGraph();
-
-    sycl::buffer<uint32_t, 1> degree_buf(sycl::range<1>(1));
-
-    auto distances = _instance->distances;
-    size_t nodes = G.getVertexCount();
-
-    auto e = queue.submit([&](sycl::handler& cgh) {
-      auto sum_reduction = sycl::reduction<uint32_t>(degree_buf, cgh, sycl::plus<uint32_t>(), sycl::property::reduction::initialize_to_identity{});
-
-      cgh.parallel_for(sycl::range<1>(nodes), sum_reduction, [=](sycl::id<1> idx, auto& sum) {
-        size_t vertex = idx[0];
-        if (distances[vertex] == nodes + 1) { sum += static_cast<uint32_t>(g_device.getDegree(vertex)); }
-      });
-    });
-    e.wait();
-#ifdef ENABLE_PROFILING
-    sygraph::Profiler::addEvent(e, "computeUnexploredDegree");
-#endif
-    auto degree_host = degree_buf.get_host_access();
-    return degree_host[0];
-  }
-
-  template<typename F>
-  bool shouldSwitchToPull(const F& frontier, float alpha) {
-    uint32_t frontier_degree = fetchFrontierDegree(frontier);
-    uint32_t unexplored_degree = fetchUnexploredDegree();
-
-    return frontier_degree > (unexplored_degree / alpha);
-  }
-
-  template<typename F>
-  bool shouldSwitchToPush(const F& frontier, float beta) {
-    auto& G = _instance->G;
-    auto frontier_size = frontier.size();
-    auto total_nodes = G.getVertexCount();
-    return frontier_size < (total_nodes / beta);
-  }
-
-  template<typename F>
-  void evaluateHeuristic(const float alpha, const float beta, const F& frontier, bfs_direction direction, bool& push) {
-    if (direction == bfs_direction::hybrid) {
-      if (push) {
-        if (shouldSwitchToPull(frontier, alpha)) { push = false; }
-      } else {
-        if (shouldSwitchToPush(frontier, beta)) { push = true; }
-      }
+    if (G.getEdgeCount() < (uint64_t{1} << 32)) {
+      uint64_t packed = 0;
+      reduce(packed, [=](auto v, auto& acc) { acc += (static_cast<uint64_t>(out_graph.getDegree(v)) << 32) | static_cast<uint64_t>(in_graph.getDegree(v)); });
+      degrees.out = static_cast<size_t>(packed >> 32);
+      degrees.in = static_cast<size_t>(packed & 0xFFFFFFFFu);
+    } else {
+      uint64_t out = 0;
+      uint64_t in = 0;
+      reduce(out, [=](auto v, auto& acc) { acc += static_cast<uint64_t>(out_graph.getDegree(v)); });
+      reduce(in, [=](auto v, auto& acc) { acc += static_cast<uint64_t>(in_graph.getDegree(v)); });
+      degrees.out = static_cast<size_t>(out);
+      degrees.in = static_cast<size_t>(in);
     }
+    return degrees;
   }
 };
 
