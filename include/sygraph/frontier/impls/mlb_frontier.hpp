@@ -442,6 +442,7 @@ public:
     auto e = this->_queue.submit([&](sycl::handler& cgh) {
       cgh.depends_on(reset_e);
       // Each round, a work-item scans at most one level-1 word, which yields at most `range` offsets.
+      // TODO: this buffer exceeds 64 KB at the default sizes; see the @todo on sygraph::config::setWorkGroupSize.
       sycl::local_accessor<int, 1> local_offsets(local_range[0] * range, cgh);
       sycl::local_accessor<uint32_t, 1> local_size(1, cgh);
 

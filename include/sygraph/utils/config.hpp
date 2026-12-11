@@ -55,6 +55,14 @@ inline void checkWorkGroupSize(size_t size, const sycl::device& device) {
  * @param size Work-group size. Must not exceed the device's `max_work_group_size` and must be a multiple of its
  * sub-group size.
  * @note Not thread-safe: set it before launching work.
+ *
+ * @todo Make the local memory use of `FrontierMLB::computeActiveFrontier` independent of `BITMAP_SIZE`. It stages up
+ * to one bitmap word of offsets per work-item, i.e. `work-group size × BITMAP_SIZE × 4` bytes: 65,540 B at the 512/32
+ * default, which exceeds the 64 KB per work-group of Intel Arc and AMD GPUs (and NVIDIA's 48 KB without opt-in), and
+ * 131 KB with 64-bit bitmaps. Replace the staging buffer with a per-item count, an `exclusive_scan_over_group` and one
+ * `fetch_add` per work-group, then benchmark against the current version.
+ * @todo In vertex view the advance work-group size is `BITMAP_SIZE × size / sub-group size`, which equals `size` only
+ * when `BITMAP_SIZE` matches the sub-group size. Decide whether `size` should be the actual work-group size.
  */
 inline void setWorkGroupSize(size_t size) {
   if (size == 0) { throw std::invalid_argument("sygraph: work-group size must be positive"); }
