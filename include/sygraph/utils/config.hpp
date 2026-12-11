@@ -11,20 +11,19 @@
 #include <stdexcept>
 #include <string>
 
-#ifndef CU_SIZE
-/// @brief Default work-group size, used until `sygraph::config::setWorkGroupSize` is called.
-#define CU_SIZE 512
-#endif
-
 namespace sygraph {
 /**
  * @brief Runtime settings of the library.
  */
 namespace config {
+
+/// @brief Work-group size used until `setWorkGroupSize` is called.
+inline constexpr size_t default_work_group_size = 512;
+
 namespace detail {
 
 struct WorkGroupSetting {
-  size_t size = CU_SIZE;
+  size_t size = default_work_group_size;
   std::optional<sycl::device> checked_device; // last device `size` was validated against
 };
 
@@ -51,7 +50,7 @@ inline void checkWorkGroupSize(size_t size, const sycl::device& device) {
  * @brief Sets the work-group size of the operator and frontier kernels.
  *
  * Applies to every kernel launched after the call. The value is checked against the device the first time a kernel
- * uses it. The default is the `CU_SIZE` macro (512 when not defined).
+ * uses it. The default is `default_work_group_size` (512).
  *
  * @param size Work-group size. Must not exceed the device's `max_work_group_size` and must be a multiple of its
  * sub-group size.

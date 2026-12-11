@@ -17,8 +17,9 @@ int main() {
   const size_t max_size = device.get_info<sycl::info::device::max_work_group_size>();
   const size_t subgroup_size = sygraph::detail::device::getSubgroupSize(q);
 
-  // The default comes from CU_SIZE.
-  assert(sygraph::config::getWorkGroupSize(q) == CU_SIZE);
+  // makeQueue applies SYGRAPH_TEST_WG_SIZE, if set; otherwise this is the library default.
+  const size_t base_size = sygraph::config::getWorkGroupSize(q);
+  if (std::getenv("SYGRAPH_TEST_WG_SIZE") == nullptr) { assert(base_size == sygraph::config::default_work_group_size); }
 
   // Invalid values are rejected: zero when set, device limits when first used.
   assert(throwsInvalidArgument([] { sygraph::config::setWorkGroupSize(0); }));
@@ -34,7 +35,7 @@ int main() {
   const auto csr = sygraph::tests::gen::randomGraph(n, 3 * n, /*seed=*/53, /*directed=*/true);
   auto graph = sygraph::tests::buildGraph(q, csr, {.directed = true});
   const auto expected = sygraph::tests::ref::bfs(csr, 0);
-  for (size_t size : {static_cast<size_t>(CU_SIZE), static_cast<size_t>(CU_SIZE) / 2}) {
+  for (size_t size : {base_size, base_size / 2}) {
     if (size == 0 || size % subgroup_size != 0) { continue; }
     sygraph::config::setWorkGroupSize(size);
     assert(sygraph::config::getWorkGroupSize(q) == size);

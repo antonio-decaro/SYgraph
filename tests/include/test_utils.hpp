@@ -73,7 +73,11 @@ inline constexpr std::string_view weighted_directed_5 = "5\n"
 // Prefers a GPU and falls back to any available device (e.g., a CPU). Use ONEAPI_DEVICE_SELECTOR to pin a backend.
 // When no device is available the test is skipped, unless SYGRAPH_TEST_REQUIRE_DEVICE is set (as in CI), in which
 // case it fails so that a misconfigured environment cannot report green.
+// SYGRAPH_TEST_WG_SIZE, if set, overrides the library's default work-group size.
 inline sycl::queue makeQueue() {
+  if (const char* wg_size = std::getenv("SYGRAPH_TEST_WG_SIZE"); wg_size != nullptr && *wg_size != '\0') {
+    sygraph::config::setWorkGroupSize(std::stoul(wg_size));
+  }
   try {
     return sycl::queue{sycl::gpu_selector_v};
   } catch (const sycl::exception&) {

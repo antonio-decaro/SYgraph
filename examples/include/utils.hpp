@@ -36,7 +36,7 @@ struct GraphOptions {
   bool random_source = true;
   std::string path;
   size_t source = 0;
-  size_t work_group_size = 0; // 0 keeps the library default (CU_SIZE)
+  size_t work_group_size = 0; // 0 keeps the library default
 };
 
 inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
@@ -61,7 +61,7 @@ inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
   CLI::Option* source_opt = app.add_option("-s,--source", opts.source, "Specify the source vertex");
   source_opt->check(CLI::NonNegativeNumber);
 
-  app.add_option("-w,--wg-size", opts.work_group_size, "Work-group size of the kernels (default: CU_SIZE)")->check(CLI::PositiveNumber);
+  app.add_option("-w,--wg-size", opts.work_group_size, "Work-group size of the kernels (default: 512)")->check(CLI::PositiveNumber);
 
   app.add_option("graph", opts.path, "Path to the graph file")->required();
 
