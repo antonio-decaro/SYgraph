@@ -45,7 +45,8 @@ Before an operator runs, `computeActiveFrontier()` scans level 1 and writes the 
 into a compact *offsets* array. The operator kernel then launches one group of `BITMAP_SIZE` work-items per marked
 word, instead of one work-item per vertex. Sparse frontiers, typical of the first and last BFS iterations, cost work
 proportional to the number of active words, not to the size of the graph. Operators call `computeActiveFrontier()`
-themselves; you don't need to.
+themselves; you don't need to. If two operators read the same frontier in a row, the push advance can reuse the list
+the first one built instead of rebuilding it: see `frontier::size::reuse_active_list` in @ref operators.
 
 Because a word maps to a sub-group, `BITMAP_SIZE` should equal the device's sub-group size (see
 @ref configuration).
