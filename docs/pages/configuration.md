@@ -7,7 +7,7 @@
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `SYGRAPH_BITMAP_SIZE` | Integer | `32` | Frontier bitmap word size in bits: `32` or `64`. Defines `BITMAP_SIZE`. |
-| `SYGRAPH_CU_SIZE` | Integer | `512` | Work-group size of the operator kernels. Defines `CU_SIZE`. |
+| `SYGRAPH_CU_SIZE` | Integer | `512` | Default work-group size of the kernels; change it at runtime with `sygraph::config::setWorkGroupSize`. Defines `CU_SIZE`. |
 | `SYGRAPH_ENABLE_PROFILING` | Boolean | `OFF` | Records operator kernel events for `sygraph::Profiler`. Defines `ENABLE_PROFILING`. |
 | `SYGRAPH_ENABLE_PREFETCH` | Boolean | `OFF` | Prefetches `shared` USM allocations to the device when they are made. Defines `ENABLE_PREFETCH`. |
 | `SYGRAPH_BUILD_EXAMPLES` | Boolean | `OFF` | Builds the command-line examples into `build/bin`. |
@@ -33,11 +33,22 @@ to the device's sub-group size:
 | AMD GPUs (CDNA, GCN) | 64 | `64` |
 | AMD GPUs (RDNA) | 32 (wave32) | `32` |
 
-### `CU_SIZE`
+### Work-group size
 
-The work-group size of the advance kernels. It must not exceed the device's maximum work-group size
-(`sycl::info::device::max_work_group_size`), and should be a multiple of the sub-group size. `512` works well on
-current GPUs. Try `256` or `1024` when tuning for a specific device.
+The work-group size of the operator and frontier kernels is a runtime setting. `CU_SIZE` only sets its default:
+
+```cpp
+#include <sygraph/sygraph.hpp>
+
+sygraph::config::setWorkGroupSize(256); // applies to every kernel launched afterwards
+```
+
+The examples expose it as `-w, --wg-size`. The value must not exceed the device's maximum work-group size
+(`sycl::info::device::max_work_group_size`) and must be a multiple of its sub-group size. It is checked against the
+device the first time a kernel uses it, and `std::invalid_argument` is thrown if it does not fit. The multi-level
+bitmap frontier uses `work-group size × BITMAP_SIZE × 4` bytes of local memory per work-group, so large sizes with
+64-bit bitmaps may not fit on every device. `512` works well on current GPUs. Try `256` or `1024` when tuning for a
+specific device.
 
 ### Graph location
 

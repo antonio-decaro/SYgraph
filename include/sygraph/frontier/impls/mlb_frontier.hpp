@@ -6,6 +6,7 @@
 
 #include <sygraph/operators/config.hpp>
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/config.hpp>
 #include <sygraph/utils/device.hpp>
 #include <sygraph/utils/memory.hpp>
 #include <sygraph/utils/types.hpp>
@@ -240,7 +241,7 @@ public:
   bool empty() const {
     auto bitmap = this->getDeviceFrontier();
 
-    const size_t local_size = types::detail::COMPUTE_UNIT_SIZE;
+    const size_t local_size = sygraph::config::getWorkGroupSize(_queue);
     const size_t global_size = local_size * sygraph::detail::device::getNumComputeUnits(_queue);
 
     // Upper levels only mark words that may hold elements (remove() clears level 0 alone), so scan level 0.
@@ -427,7 +428,7 @@ public:
    * @param invert If true, computes the inactive frontier instead (for pull-based advance operations).
    */
   sycl::event computeActiveFrontier(bool invert = false) const {
-    sycl::range<1> local_range{types::detail::COMPUTE_UNIT_SIZE};
+    sycl::range<1> local_range{sygraph::config::getWorkGroupSize(_queue)};
     auto bitmap = this->getDeviceFrontier();
     size_t size = bitmap.getBitmapSize(1);
     size_t level0_size = bitmap.getBitmapSize(0);

@@ -33,12 +33,12 @@ SYgraph is **header-only**: there is nothing to compile ahead of time. Everythin
 #include <sygraph/sygraph.hpp>
 ```
 
-The headers expect two preprocessor macros, which the CMake target `sygraph` sets for you:
+The headers read these preprocessor macros, which the CMake target `sygraph` sets for you:
 
 | Macro | Value | Meaning |
 |-------|-------|---------|
 | `BITMAP_SIZE` | `32` or `64` | Width in bits of a frontier bitmap word. It should match the device's sub-group size (32 on NVIDIA and most Intel GPUs, 64 on many AMD GPUs). |
-| `CU_SIZE` | e.g. `512` | Work-group size used by the operators' kernels. |
+| `CU_SIZE` | e.g. `512` | Optional. Default work-group size of the kernels (512 if not defined); see `sygraph::config::setWorkGroupSize`. |
 
 See @ref configuration for every build option.
 
