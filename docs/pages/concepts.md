@@ -103,7 +103,9 @@ The graph object:
 - is **move-only**: keep it as `auto G = ...` and pass it by reference;
 - must not outlive its `sycl::queue`, and releases its device memory in its destructor;
 - answers host-side queries: `getVertexCount()`, `getEdgeCount()`, `getDegree(v)`, `getFirstEdge(v)`,
+  `getSourceVertex(e)`, `getDestinationVertex(e)`, `getEdgeWeight(e)`, `getIntersectionCount(u, v, f)`,
   `getRowOffsets()`, `getColumnIndices()`, `getValues()`, `getProperties()`, `getQueue()`;
+- also provides `getDeviceGraph()` and `getInverseDeviceGraph()` (the transposed graph; the same as the former for undirected graphs);
 - exposes its types as `vertex_t`, `edge_t` and `weight_t`, e.g. `decltype(G)::edge_t`.
 
 ### The device view

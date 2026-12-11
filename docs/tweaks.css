@@ -33,3 +33,42 @@ html.dark-mode #projectlogo img {
   font-size: 0.85em;
   color: var(--page-secondary-foreground-color);
 }
+
+/* "View on GitHub" button injected into the sidebar title area (see cmake/DoxygenSetup.cmake). */
+#github-link {
+  display: inline-block;
+  margin: 8px 0 0 var(--spacing-medium, 12px);
+  padding: 6px 14px;
+  border: 1px solid var(--primary-color);
+  border-radius: var(--border-radius-small, 6px);
+  color: var(--primary-color);
+  font-size: 0.85em;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+#github-link:hover {
+  background-color: var(--primary-color);
+  color: var(--page-background-color);
+}
+
+/* The title area is a table with the logo and the brief side by side, which clips the brief in the
+   sidebar. Stack them instead so the brief sits under the logo and wraps. */
+#titlearea table,
+#titlearea table tbody,
+#titlearea table tr,
+#titlearea table td {
+  display: block;
+  width: 100%;
+}
+
+#titlearea #projectalign {
+  padding-left: 0;
+}
+
+#projectbrief {
+  margin-top: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

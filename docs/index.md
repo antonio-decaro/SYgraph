@@ -42,14 +42,9 @@ while (!in.empty()) {
   - `Filter`: selects vertices of a frontier with a predicate.
   - `Compute`: applies a function, or a reduction, over the vertices of a frontier.
   - `Intersection`: intersects frontiers; adjacency-list intersection supports triangle counting.
-- **Kernel fusion**: user lambdas are compiled into the primitives' kernels, so traversal and per-edge work run in one
-  launch.
-- **Optimized frontiers**: a multi-level bitmap frontier keeps sparse iterations cheap and balances work across
-  sub-groups.
-- **Built-in algorithms**: BFS (push, pull, direction-optimising), SSSP, connected components, betweenness
-  centrality, triangle counting, PageRank and k-core decomposition.
-- **Sparse dataset efficiency**: benchmark results show higher performance on sparse datasets with Intel and AMD GPUs
-  compared to NVIDIA.
+- **Kernel fusion**: user lambdas are compiled into the primitives' kernels, so traversal and per-edge work run in one launch.
+- **Optimized frontiers**: a multi-level bitmap frontier keeps sparse iterations cheap and balances work across sub-groups.
+- **Built-in algorithms**: BFS (push, pull, direction-optimising), SSSP, connected components, betweenness centrality, triangle counting, PageRank and k-core decomposition.
 
 ## Documentation
 

@@ -161,6 +161,7 @@ Clears `out`, then inserts every active vertex of `in` for which the predicate r
 
 ```cpp
 // Keep only the vertices not yet visited in this iteration (SSSP uses this to deduplicate).
+// Note: `out` is the input here.
 ops::filter::external(G, out, in, [=](auto v) -> bool {
   if (visited[v] == iter) return false;
   visited[v] = iter;
