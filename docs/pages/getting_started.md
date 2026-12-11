@@ -18,7 +18,7 @@ To check which devices your SYCL runtime sees, run `sycl-ls` (oneAPI) or `acpp-i
 ## Getting the source
 
 ```bash
-git clone --recurse-submodules https://github.com/unisa-hpc/SYgraph.git
+git clone --recurse-submodules https://github.com/antonio-decaro/SYgraph.git
 cd SYgraph
 ```
 
@@ -33,12 +33,11 @@ SYgraph is **header-only**: there is nothing to compile ahead of time. Everythin
 #include <sygraph/sygraph.hpp>
 ```
 
-The headers expect two preprocessor macros, which the CMake target `sygraph` sets for you:
+The headers expect one preprocessor macro, which the CMake target `sygraph` sets for you:
 
 | Macro | Value | Meaning |
 |-------|-------|---------|
 | `BITMAP_SIZE` | `32` or `64` | Width in bits of a frontier bitmap word. It should match the device's sub-group size (32 on NVIDIA and most Intel GPUs, 64 on many AMD GPUs). |
-| `CU_SIZE` | e.g. `512` | Work-group size used by the operators' kernels. |
 
 See @ref configuration for every build option.
 
@@ -80,7 +79,7 @@ target_link_libraries(my_app PRIVATE sygraph)
 
 ```bash
 icpx -fsycl -std=c++20 -O2 \
-     -I/path/to/SYgraph/include -DBITMAP_SIZE=32 -DCU_SIZE=512 \
+     -I/path/to/SYgraph/include -DBITMAP_SIZE=32 \
      main.cpp -o my_app
 ```
 

@@ -35,7 +35,7 @@ Requirements: a C++20 compiler with SYCL 2020 support (e.g. [oneAPI DPC++](https
 or [AdaptiveCpp](https://adaptivecpp.github.io)) and CMake ≥ 3.18.
 
 ```bash
-git clone --recurse-submodules https://github.com/unisa-hpc/SYgraph.git
+git clone --recurse-submodules https://github.com/antonio-decaro/SYgraph.git
 cd SYgraph
 cmake -S . -B build -DCMAKE_CXX_COMPILER=/path/to/sycl/compiler
 cmake --install build

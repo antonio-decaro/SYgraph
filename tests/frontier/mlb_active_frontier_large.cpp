@@ -14,7 +14,7 @@ int main() {
 
   const size_t range = sygraph::types::detail::byte_size * sizeof(sygraph::types::bitmap_type_t);
   const size_t num_cus = sygraph::detail::device::getNumComputeUnits(q);
-  const size_t global_size = num_cus * sygraph::types::detail::COMPUTE_UNIT_SIZE;
+  const size_t global_size = num_cus * sygraph::config::getWorkGroupSize(q);
   const size_t n = 2 * global_size * range * range + range + 1; // the last level-0 word is partially used
   const size_t words = (n + range - 1) / range;
 
