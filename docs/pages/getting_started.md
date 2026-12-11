@@ -18,7 +18,7 @@ To check which devices your SYCL runtime sees, run `sycl-ls` (oneAPI) or `acpp-i
 ## Getting the source
 
 ```bash
-git clone --recurse-submodules https://github.com/unisa-hpc/SYgraph.git
+git clone --recurse-submodules https://github.com/antonio-decaro/SYgraph.git
 cd SYgraph
 ```
 

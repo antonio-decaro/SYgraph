@@ -69,4 +69,4 @@ against the `develop` branch. Ensure your changes are tested on multiple backend
 ## License
 
 This project is licensed under the Apache License 2.0. See the
-[LICENSE](https://github.com/unisa-hpc/SYgraph/blob/main/LICENSE) file for details.
+[LICENSE](https://github.com/antonio-decaro/SYgraph/blob/main/LICENSE) file for details.
