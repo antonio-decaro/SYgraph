@@ -113,6 +113,21 @@ ${CMAKE_SOURCE_DIR}/docs/tweaks.css")
     string(APPEND _awesome_script_tags
            "<script type=\"text/javascript\" src=\"$relpath^${_script}\"></script>\n")
   endforeach()
+  # "View on GitHub" button in the sidebar title area (styled in tweaks.css). No semicolons: this is a CMake string.
+  string(APPEND _awesome_script_tags
+         "<script type=\"text/javascript\">\n"
+         "  document.addEventListener('DOMContentLoaded', function() {\n"
+         "    var title = document.getElementById('titlearea')\n"
+         "    if (!title) return\n"
+         "    var link = document.createElement('a')\n"
+         "    link.id = 'github-link'\n"
+         "    link.href = 'https://github.com/antonio-decaro/SYgraph'\n"
+         "    link.target = '_blank'\n"
+         "    link.rel = 'noopener'\n"
+         "    link.textContent = 'View on GitHub'\n"
+         "    title.appendChild(link)\n"
+         "  })\n"
+         "</script>\n")
   string(APPEND _awesome_script_tags
          "<script type=\"text/javascript\">\n"
          "  DoxygenAwesomeDarkModeToggle.init()\n"
