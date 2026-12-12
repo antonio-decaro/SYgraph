@@ -56,7 +56,7 @@ ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, f
 | Template parameter | Values |
 |--------------------|--------|
 | `Direction` | `push` (default), `pull`, `pull_all` |
-| `Lb` | `workgroup_mapped`, `bucketing`, `workitem_mapped` (see @ref operators_lb "Load balancing") |
+| `Lb` | `workgroup_mapped`, `bucketing`, `subgroup_mapped`, `workitem_mapped`, `automatic` (see @ref operators_lb "Load balancing") |
 | `InView` | `vertex` to use the input frontier, `graph` to process every vertex |
 | `OutView` | `vertex` to fill the output frontier, `none` to discard the functor's result |
 
@@ -64,10 +64,16 @@ ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, f
 
 | Value | Meaning |
 |-------|---------|
-| `frontier::size::fetch_from_memory` (default) | Read the number of active bitmap words from the device. Costs one small device-to-host copy. |
+| `frontier::size::fetch_from_memory` (default) | Read the number of active bitmap words (or listed vertices, see below) from the device. Costs one small device-to-host copy. |
 | `frontier::size::infer_from_device` | Launch one work-group per compute unit. The work-groups loop over the frontier, and no copy is needed. |
 | `frontier::size::reuse_active_list` | Like `fetch_from_memory`, but skips rebuilding the input frontier's list of active words. Push only, `mlb` only. |
 | a positive integer | Use this global size. |
+
+When the input frontier **tracks its insertions** (`in.setTracking(true)`, see @ref frontiers), a push advance reads
+its *vertex list* instead of its active words: one work-item per active vertex, no idle work-items on sparse frontiers,
+and no list to rebuild before the launch. Vertices the advance inserts into a tracking output frontier are listed as
+they are inserted, so the next level is ready without an extra pass. `workgroup_mapped`, `subgroup_mapped` and
+`workitem_mapped` use the list; `bucketing` keeps using the active words.
 
 Before it launches, the advance rebuilds the `mlb` input frontier's list of active words with
 `computeActiveFrontier()` (see @ref frontiers). Another operator that reads the same frontier, such as
@@ -162,11 +168,51 @@ spread over work-items:
 |-----------------|----------|------------|----------|
 | `workgroup_mapped` | A work-group takes a tile of active vertices, computes a prefix sum of their degrees, and its work-items split the resulting edges evenly. Balanced for any degree distribution. **Default choice.** | push, pull, pull_all | mlb |
 | `bucketing` | Sorts the vertices of each tile into buckets by degree: very high degree vertices go to the whole work-group, medium ones to a sub-group, small ones to a single work-item. | push, pull, pull_all | mlb |
-| `workitem_mapped` | One work-item per active vertex. Simple, but unbalanced on skewed graphs. | push only | bitmap (deprecated) |
-| `subgroup_mapped` | Not implemented: throws `std::runtime_error`. | — | — |
+| `subgroup_mapped` | Each sub-group takes one vertex per work-item from the vertex list, computes a sub-group prefix sum of their degrees and splits the edges over its work-items. No work-group barriers: suits low-degree graphs such as road networks and meshes. | push only | mlb |
+| `workitem_mapped` | One work-item per vertex of the vertex list visits all its edges. Simplest, but unbalanced on skewed graphs. | push only | mlb |
+| `automatic` | `subgroup_mapped` for push advances over an mlb frontier when the graph's average degree is below `automatic_degree_threshold` (8), `workgroup_mapped` otherwise. | push, pull, pull_all | mlb |
 
-Every built-in algorithm uses `workgroup_mapped`. Try `bucketing` on graphs whose degree distribution is extremely
-skewed.
+Most built-in algorithms use `workgroup_mapped`; the push BFS uses `automatic`. Try `bucketing` on graphs whose degree
+distribution is extremely skewed.
+
+### advance::traverse {#operators_traverse}
+
+```cpp
+TraverseResult traverse<Lb = workgroup_mapped>(GraphT& graph, Frontier& frontier, LambdaT&& functor,
+                                                const TraverseOptions& options = {});
+```
+
+Expands `frontier` level by level until it is empty: the loop of a push BFS, written once. Level `l + 1` holds the
+vertices `dst` for which the functor returned true while expanding level `l`. The functor may take a fifth argument,
+a `TraversalContext`, whose `level()` is the level being expanded:
+
+```cpp
+auto result = ops::advance::traverse(G, frontier, [=](auto src, auto dst, auto edge, auto weight, auto ctx) -> bool {
+  if (distances[dst] != unvisited) { return false; }
+  distances[dst] = ctx.level() + 1;
+  return true;
+});
+// result.levels: number of non-empty levels expanded.
+```
+
+`traverse` is built for high-diameter graphs (road networks, meshes), whose thousands of small levels are dominated by
+fixed per-level costs:
+
+- the frontiers track their insertions, so the next level's work list is built during the advance and the expanded
+  frontier is reset word by word, at a cost proportional to its size;
+- emptiness is checked every `check_every` levels (one host synchronisation per check) instead of every level;
+- frontiers of at most `fused_threshold` vertices run in **fused mode**: a single work-group expands level after level
+  in one launch, keeping the frontier in local memory, until the frontier grows past the threshold.
+
+| `TraverseOptions` field | Default | Meaning |
+|-------------------------|---------|---------|
+| `check_every` | 4 | Levels between two emptiness checks. Levels run after the frontier became empty do no work. |
+| `max_levels` | unlimited | Stop after this many levels. |
+| `fused` | true | Enable fused mode. |
+| `fused_threshold` | 0 (auto: 4 × work-group size, capped by local memory) | Largest frontier expanded in fused mode. |
+
+Use an in-order queue (`sycl::property::queue::in_order{}`): on an out-of-order queue, `traverse` waits for every
+command before submitting the next.
 
 ## Filter
 
@@ -278,7 +324,8 @@ inside an advance functor.
 
 | Operator | Frontier type | Notes |
 |----------|---------------|-------|
-| `advance::frontier` (push) | mlb (or bitmap with `workitem_mapped`) | `reuse_active_list` with mlb only |
+| `advance::frontier` (push) | mlb (or bitmap with `workgroup_mapped`, `bucketing`) | `reuse_active_list` with mlb only; `subgroup_mapped`, `workitem_mapped` need mlb |
+| `advance::traverse` | mlb | push only |
 | `advance::frontier` (pull, pull_all) | mlb | `workgroup_mapped` or `bucketing` only; no `reuse_active_list` |
 | `advance::vertices` | — (output: mlb) | push only; `workgroup_mapped` or `bucketing` |
 | `filter::external`, `filter::inplace` | mlb | |

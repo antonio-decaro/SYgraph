@@ -33,7 +33,7 @@ no frontier", and `none` means "no output frontier".
 | `frontier_type` | Status | Description |
 |-----------------|--------|-------------|
 | `mlb` (default) | **Recommended** | Multi-level bitmap. Supported by every operator except `intersection`. |
-| `bitmap` | Deprecated | Single-level bitmap. Required only by `intersection::execute` and by the `workitem_mapped` advance. |
+| `bitmap` | Deprecated | Single-level bitmap. Required only by `intersection::execute`. |
 
 ### How the multi-level bitmap works
 
@@ -51,6 +51,21 @@ the first one built instead of rebuilding it: see `frontier::size::reuse_active_
 Because a word maps to a sub-group, `BITMAP_SIZE` should equal the device's sub-group size (see
 @ref configuration).
 
+### Vertex list and tracking
+
+On sparse frontiers, as in road networks, most bits of an active word are zero, so most of its work-items have nothing
+to do. An MLB frontier can therefore also keep a **vertex list**: a flat array of its elements.
+
+- `setTracking(true)` makes every `insert()` that adds a new element also append it to the list (one atomic per new
+  element). The list is allocated on first use, 4 bytes per element of the frontier's range.
+- While the list is current (`isVertexListCurrent()`), push advances map one work-item to each listed vertex, and
+  `clear()` resets only the words holding listed vertices.
+- `buildVertexList()` builds the list from the bitmap; `prepareVertexList()` does so only when the list is not current.
+  `merge()` and `loadState()` make it stale until the next `clear()` or build.
+- After `remove()`, the list may still hold the removed element: operators check membership, so this is harmless.
+
+`advance::traverse` turns tracking on for you (see @ref operators_traverse).
+
 ## Host-side API
 
 These methods are called from host code. Each one launches a small kernel and **blocks** until it finishes.
@@ -62,7 +77,10 @@ These methods are called from host code. Each one launches a small kernel and **
 | `check(v)` | Returns whether `v` is active |
 | `empty()` | Returns `true` if no element is active |
 | `size()` | Number of active elements (a population count) |
-| `clear()` | Deactivates every element |
+| `clear()` | Deactivates every element (only the listed words when the vertex list is current) |
+| `clearAsync()` | Like `clear()`, without waiting: returns an event |
+| `setTracking(on)` / `isTracking()` | Append new elements to the vertex list (see above) |
+| `buildVertexList()` / `prepareVertexList()` | Build the vertex list (always / only if not current); non-blocking |
 | `merge(other)` | Union: `this ∪= other` |
 | `intersect(other)` | Intersection: `this ∩= other` |
 | `saveState()` / `loadState(state)` | Snapshots the bitmap and restores it later (see below) |
@@ -90,7 +108,7 @@ use atomic operations on the bitmap words.
 
 | Method | Effect |
 |--------|--------|
-| `insert(v)` | Activates `v` |
+| `insert(v)` | Activates `v`; returns whether it was not active before (and lists it while tracking) |
 | `remove(v)` | Deactivates `v` |
 | `check(v)` | Returns whether `v` is active |
 | `set(v, value)` | `insert` or `remove` depending on `value` |

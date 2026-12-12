@@ -28,9 +28,6 @@ class is_mlb_frontier_empty_kernel;
 class compute_size_mlb_frontier_kernel;
 class merge_mlb_frontier_kernel;
 class intersect_mlb_frontier_kernel;
-class mlb_build_vertex_list_kernel;
-class mlb_sparse_clear_kernel;
-class mlb_join_kernel;
 
 
 template<size_t Levels, typename B = types::bitmap_type_t>
@@ -479,7 +476,7 @@ public:
       const uint32_t range = bitmap.getBitmapRange();
 
       auto e = _queue.submit([&](sycl::handler& cgh) {
-        cgh.parallel_for<mlb_sparse_clear_kernel>(sycl::nd_range<1>{global_size, local_size}, [=](sycl::nd_item<1> item) {
+        cgh.parallel_for(sycl::nd_range<1>{global_size, local_size}, [=](sycl::nd_item<1> item) {
           const size_t gid = item.get_global_linear_id();
           const uint32_t listed = list.rawSize();
           // Every work-item reads the same counter, so they all take the same branch.
@@ -566,7 +563,7 @@ public:
     auto active_e = computeActiveFrontier();
     auto e = _queue.submit([&](sycl::handler& cgh) {
       cgh.depends_on({reset_e, active_e});
-      cgh.parallel_for<mlb_build_vertex_list_kernel>(sycl::nd_range<1>{global_size, local_size}, [=](sycl::nd_item<1> item) {
+      cgh.parallel_for(sycl::nd_range<1>{global_size, local_size}, [=](sycl::nd_item<1> item) {
         const uint32_t words = *bitmap.getOffsetsSize();
         const uint32_t range = bitmap.getBitmapRange();
         for (size_t i = item.get_global_linear_id(); i < words; i += global_size) {
@@ -694,7 +691,7 @@ protected:
   sycl::event joinEvents(const std::vector<sycl::event>& events) const {
     return _queue.submit([&](sycl::handler& cgh) {
       cgh.depends_on(events);
-      cgh.single_task<mlb_join_kernel>([]() {});
+      cgh.single_task([]() {});
     });
   }
 };

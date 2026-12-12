@@ -25,6 +25,7 @@ add_executable(advance_pull_semantics operators/advance_pull_semantics.cpp)
 add_executable(filter_compute operators/filter_compute.cpp)
 add_executable(filter_compute_semantics operators/filter_compute_semantics.cpp)
 add_executable(intersection_operator operators/intersection.cpp)
+add_executable(traverse_operator operators/traverse.cpp)
 add_executable(bfs_algorithm algorithms/bfs.cpp)
 add_executable(bfs_random algorithms/bfs_random.cpp)
 add_executable(sssp_algorithm algorithms/sssp.cpp)
@@ -82,6 +83,12 @@ add_test(
 add_test(
   NAME mlb_vertex_list
   COMMAND mlb_vertex_list
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME traverse_operator
+  COMMAND traverse_operator
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
@@ -258,6 +265,7 @@ set_tests_properties(
   test_mlb_frontier
   mlb_semantics
   mlb_active_frontier_large
+  mlb_vertex_list
   bitmap_semantics
   test_csr_format
   coo2csr_weighted
@@ -276,6 +284,7 @@ set_tests_properties(
   filter_compute_operator
   filter_compute_semantics
   intersection_operator
+  traverse_operator
   bfs_algorithm
   bfs_random
   sssp_algorithm

@@ -261,6 +261,19 @@ inline csr_t completeGraph(size_t n) {
   return csrFromEdges(n, std::move(edges), /*directed=*/false);
 }
 
+// Undirected `width` x `height` grid: a road-like graph (degree at most 4, diameter width + height - 2).
+inline csr_t gridGraph(size_t width, size_t height) {
+  std::vector<Edge> edges;
+  for (uint y = 0; y < height; ++y) {
+    for (uint x = 0; x < width; ++x) {
+      const uint v = static_cast<uint>(y * width + x);
+      if (x + 1 < width) { edges.push_back({v, v + 1, 1}); }
+      if (y + 1 < height) { edges.push_back({v, static_cast<uint>(v + width), 1}); }
+    }
+  }
+  return csrFromEdges(width * height, std::move(edges), /*directed=*/false);
+}
+
 // Undirected graph with `components` connected components plus `isolated` vertices without edges. Vertices are
 // assigned to components by hash, so a component's largest vertex id is spread over the whole id range.
 inline csr_t componentsGraph(size_t n, size_t components, size_t isolated, size_t extra_edges, uint64_t seed) {
