@@ -256,7 +256,7 @@ TraverseResult traverse(GraphT& graph,
 
   // Wait for every command on out-of-order queues, where commands are not ordered by submission.
   const bool in_order = q.is_in_order();
-  auto ordered = [&](const sycl::event& e) {
+  auto ordered = [&](sycl::event e) {
     if (!in_order) { e.wait_and_throw(); }
   };
 
