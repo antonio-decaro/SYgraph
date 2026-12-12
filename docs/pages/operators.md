@@ -202,7 +202,9 @@ fixed per-level costs:
   frontier is reset word by word, at a cost proportional to its size;
 - emptiness is checked every `check_every` levels (one host synchronisation per check) instead of every level;
 - frontiers of at most `fused_threshold` vertices run in **fused mode**: a single work-group expands level after level
-  in one launch, keeping the frontier in local memory, until the frontier grows past the threshold.
+  in one launch, keeping the frontier in local memory, until the frontier grows past the threshold;
+- frontiers of more than `dense_threshold` vertices run in **dense mode**, a plain bitmap advance: listing millions of
+  inserted vertices would cost more than it saves.
 
 | `TraverseOptions` field | Default | Meaning |
 |-------------------------|---------|---------|
@@ -210,6 +212,7 @@ fixed per-level costs:
 | `max_levels` | unlimited | Stop after this many levels. |
 | `fused` | true | Enable fused mode. |
 | `fused_threshold` | 0 (auto: 4 × work-group size, capped by local memory) | Largest frontier expanded in fused mode. |
+| `dense_threshold` | 0 (auto: vertices / 64) | Frontiers larger than this run as a plain bitmap advance without the vertex list (one host synchronisation per level), as on the middle levels of scale-free graphs. |
 
 Use an in-order queue (`sycl::property::queue::in_order{}`): on an out-of-order queue, `traverse` waits for every
 command before submitting the next.

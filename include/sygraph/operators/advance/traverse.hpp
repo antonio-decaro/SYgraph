@@ -59,6 +59,10 @@ struct TraverseOptions {
   /// Frontier size up to which a level runs in fused mode. 0 picks a default from the work-group size and the local
   /// memory available; larger values are capped by the local memory.
   size_t fused_threshold = 0;
+  /// Frontier size above which a level runs in dense mode: plain bitmap advance, no vertex list, one host
+  /// synchronisation per level. Dense levels insert millions of vertices, where listing each one costs more than it
+  /// saves. 0 picks the default, a 64th of the vertices.
+  size_t dense_threshold = 0;
 };
 
 /**
@@ -67,6 +71,7 @@ struct TraverseOptions {
 struct TraverseResult {
   size_t levels = 0;       ///< Number of non-empty levels expanded.
   size_t fused_levels = 0; ///< How many of them ran in fused mode.
+  size_t dense_levels = 0; ///< How many of them ran in dense mode.
 };
 
 namespace detail {
@@ -168,7 +173,7 @@ sycl::event launchFused(GraphT& graph,
               [](uint32_t) { return false; },
               [&](uint32_t, vertex_t src, vertex_t dst, edge_t edge, const auto& weight) {
                 if (!callWithContext(functor, src, dst, edge, weight, ctx)) { return; }
-                if (!next_frontier.insert(dst)) { return; }
+                if (!next_frontier.tryInsert(dst)) { return; }
                 sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> size_ref(next_size[0]);
                 const uint32_t slot = size_ref.fetch_add(1U);
                 if (slot < limit) { next[slot] = static_cast<element_t>(dst); }
@@ -220,7 +225,9 @@ sycl::event launchFused(GraphT& graph,
  *   while expanding the current one and the expanded frontier is reset sparsely; emptiness is checked every
  *   `options.check_every` levels;
  * - small frontiers (up to `options.fused_threshold` vertices) run in a single work-group that expands several levels
- *   per launch, so high-diameter graphs (road networks, meshes) do not pay a launch per level.
+ *   per launch, so high-diameter graphs (road networks, meshes) do not pay a launch per level;
+ * - large frontiers (above `options.dense_threshold` vertices) run as a plain bitmap advance, without the vertex list,
+ *   whose per-insert cost would dominate on the few huge levels of scale-free graphs.
  *
  * The functor runs on the device. It may take a fifth argument, a TraversalContext, whose level() is the level being
  * expanded; use it instead of a level counter captured from the host. In fused mode, the functor of one level may run
@@ -279,6 +286,7 @@ TraverseResult traverse(GraphT& graph,
   const uint32_t fused_limit = static_cast<uint32_t>(
       std::min({queue_capacity, options.fused_threshold == 0 ? default_threshold : options.fused_threshold, static_cast<size_t>(frontier.getNumElems())}));
   const bool fused = options.fused && fused_limit > 0;
+  const size_t dense_limit = std::max<size_t>(options.dense_threshold == 0 ? frontier.getNumElems() / 64 : options.dense_threshold, fused ? fused_limit : 0);
 
   // Host-visible staging: per-level frontier sizes of a batch, and the fused kernel's result.
   uint32_t* sizes = sygraph::memory::detail::memoryAlloc<uint32_t, memory::space::host>(options.check_every, q);
@@ -292,6 +300,8 @@ TraverseResult traverse(GraphT& graph,
   size_t level = 0;
   while (known_size > 0 && level < options.max_levels) {
     if (fused && known_size <= fused_limit) {
+      // The kernel starts from the vertex list (rebuilt here only after a dense level).
+      frontier.prepareVertexList().wait_and_throw();
       const uint32_t max_level = static_cast<uint32_t>(std::min<size_t>(options.max_levels, std::numeric_limits<uint32_t>::max()));
       auto fe = detail::launchFused(graph, frontier, out, fn, static_cast<uint32_t>(level), max_level, fused_limit, fused_result);
       fe.wait_and_throw();
@@ -306,7 +316,41 @@ TraverseResult traverse(GraphT& graph,
       continue;
     }
 
-    const size_t batch = std::min(options.check_every, options.max_levels - level);
+    if (known_size > dense_limit) {
+      // Dense level: the bitmap advance, as a hand-written level loop would run it.
+      frontier.setTracking(false);
+      out.setTracking(false);
+      const TraversalContext ctx{static_cast<uint32_t>(level)};
+      auto ae = advance::frontier<Lb, sygraph::frontier::frontier_view::vertex, sygraph::frontier::frontier_view::vertex>(
+          graph,
+          frontier,
+          out,
+          [=](auto src, auto dst, auto edge, auto weight) -> bool { return detail::callWithContext(fn, src, dst, edge, weight, ctx); },
+          sygraph::frontier::size::fetch_from_memory);
+      ae.wait_and_throw();
+#ifdef ENABLE_PROFILING
+      sygraph::Profiler::addEvent(ae, "advance");
+#endif
+      sygraph::frontier::swap(frontier, out);
+      out.clear();
+      level++;
+      result.dense_levels++;
+      known_size = static_cast<uint32_t>(frontier.size());
+      if (known_size <= dense_limit) {
+        // Back to sparse levels: list the new frontier, and track insertions again.
+        frontier.setTracking(true);
+        out.setTracking(true);
+        out.clear();
+      }
+      continue;
+    }
+
+    // Sparse levels. A frontier approaching the dense threshold is checked every level, so that a fast-growing
+    // frontier (as in scale-free graphs) leaves the tracked mode early.
+    frontier.setTracking(true);
+    out.setTracking(true);
+    const size_t check_every = static_cast<size_t>(known_size) * 32 > dense_limit ? 1 : options.check_every;
+    const size_t batch = std::min(check_every, options.max_levels - level);
     for (size_t b = 0; b < batch; b++) {
       const TraversalContext ctx{static_cast<uint32_t>(level + b)};
       auto ae = advance::frontier<Lb, sygraph::frontier::frontier_view::vertex, sygraph::frontier::frontier_view::vertex>(

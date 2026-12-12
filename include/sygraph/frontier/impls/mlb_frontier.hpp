@@ -98,26 +98,34 @@ public:
   /**
    * @brief Atomically adds `idx` to the frontier, marking it on every level.
    *
-   * When the frontier tracks insertions (FrontierMLB::setTracking()), a newly inserted element is also appended to the
-   * vertex list.
+   * Fire-and-forget: the atomic ORs do not wait for the previous word value, which keeps dense frontiers (millions of
+   * inserts per level) fast. While the frontier tracks insertions (FrontierMLB::setTracking()) it behaves as
+   * tryInsert(), since listing an element requires knowing whether it is new.
+   *
+   * @return True, or, while tracking, whether `idx` is new.
+   */
+  SYCL_EXTERNAL inline bool insert(T idx) const {
+    if (_tracking) { return tryInsert(idx); }
+    setUpperLevels<0>(idx);
+    return true;
+  }
+
+  /**
+   * @brief Atomically adds `idx` to the frontier and reports whether it is new.
+   *
+   * Waits for the previous word value (an atomic fetch-or), so it costs more than insert() on dense frontiers. A new
+   * element is appended to the vertex list while the frontier tracks insertions.
    *
    * @return True if `idx` was not in the frontier before this call.
    */
-  SYCL_EXTERNAL inline bool insert(T idx) const {
+  SYCL_EXTERNAL inline bool tryInsert(T idx) const {
     const bitmap_type mask = static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (idx % _range));
-    sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> word(_data[0][getBitmapIndex(idx)]);
-    // The plain load skips the atomic for elements already present, the common case on dense frontiers.
-    if (word.load() & mask) { return false; }
-    if (word.fetch_or(mask) & mask) { return false; }
-#pragma unroll
-    for (uint16_t i = 1; i < Levels; i++) {
-      T lidx = idx;
-      for (uint16_t _ = 0; _ < i; _++) { lidx /= _range; } // the index must be divided by the range^level
-      if (!(_data[i][getBitmapIndex(lidx)] & (static_cast<bitmap_type>(1) << (lidx % _range)))) {
-        sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(_data[i][getBitmapIndex(lidx)]);
-        ref |= static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (lidx % _range));
-      }
-    }
+    bitmap_type& word = _data[0][getBitmapIndex(idx)];
+    // The plain read skips the atomic for elements already present; the fetch-or below settles races.
+    if (word & mask) { return false; }
+    sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(word);
+    if (ref.fetch_or(mask) & mask) { return false; }
+    setUpperLevels<1>(idx);
     if (_tracking) { _vertex_list.append(idx); }
     return true;
   }
@@ -145,6 +153,20 @@ public:
   }
 
   SYCL_EXTERNAL inline bool empty(uint32_t el_idx, uint16_t level) const { return _data[level][el_idx]; }
+
+  /// @brief Marks `idx` on levels `First` and above, skipping the atomic where the bit is already set.
+  template<uint16_t First>
+  SYCL_EXTERNAL inline void setUpperLevels(T idx) const {
+#pragma unroll
+    for (uint16_t i = First; i < Levels; i++) {
+      T lidx = idx;
+      for (uint16_t _ = 0; _ < i; _++) { lidx /= _range; } // the index must be divided by the range^level
+      if (!(_data[i][getBitmapIndex(lidx)] & (static_cast<bitmap_type>(1) << (lidx % _range)))) {
+        sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(_data[i][getBitmapIndex(lidx)]);
+        ref |= static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (lidx % _range));
+      }
+    }
+  }
 
   /// @brief Returns the index of the level-0 word that holds element `idx`.
   SYCL_EXTERNAL inline const uint32_t getBitmapIndex(T idx) const { return static_cast<uint32_t>(idx / _range); }

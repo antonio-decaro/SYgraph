@@ -54,7 +54,7 @@ void expectBFS(sycl::queue& q, GraphT& graph, const csr_t& csr, uint source, Tra
       }
     }
   }
-  assert(!options.fused || result.fused_levels <= result.levels);
+  assert(result.fused_levels + result.dense_levels <= result.levels);
   assert(options.fused || result.fused_levels == 0);
 }
 
@@ -87,6 +87,9 @@ void runOptions(sycl::queue& q, GraphT& graph, const csr_t& csr, uint source) {
   // A tiny fused threshold switches between fused and multi-work-group levels often.
   expectBFS<Lb>(q, graph, csr, source, {.check_every = 2, .fused = true, .fused_threshold = 3});
   expectBFS<Lb>(q, graph, csr, source, {.check_every = 2, .fused = true, .fused_threshold = 1});
+  // Dense mode on every level above a handful of vertices, alone and mixed with fused mode.
+  expectBFS<Lb>(q, graph, csr, source, {.check_every = 3, .fused = false, .dense_threshold = 8});
+  expectBFS<Lb>(q, graph, csr, source, {.check_every = 3, .fused = true, .fused_threshold = 4, .dense_threshold = 16});
   // Early stop, in both modes.
   expectBFS<Lb>(q, graph, csr, source, {.check_every = 4, .max_levels = 5, .fused = false});
   expectBFS<Lb>(q, graph, csr, source, {.check_every = 4, .max_levels = 5, .fused = true});

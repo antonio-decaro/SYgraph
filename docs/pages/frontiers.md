@@ -57,7 +57,7 @@ On sparse frontiers, as in road networks, most bits of an active word are zero, 
 to do. An MLB frontier can therefore also keep a **vertex list**: a flat array of its elements.
 
 - `setTracking(true)` makes every `insert()` that adds a new element also append it to the list (one atomic per new
-  element). The list is allocated on first use, 4 bytes per element of the frontier's range.
+  element, and insert() then waits for the word's previous value, like `tryInsert()`). The list is allocated on first use, 4 bytes per element of the frontier's range.
 - While the list is current (`isVertexListCurrent()`), push advances map one work-item to each listed vertex, and
   `clear()` resets only the words holding listed vertices.
 - `buildVertexList()` builds the list from the bitmap; `prepareVertexList()` does so only when the list is not current.
@@ -108,7 +108,8 @@ use atomic operations on the bitmap words.
 
 | Method | Effect |
 |--------|--------|
-| `insert(v)` | Activates `v`; returns whether it was not active before (and lists it while tracking) |
+| `insert(v)` | Activates `v` (fire-and-forget atomics); while tracking, lists it if new |
+| `tryInsert(v)` | Activates `v` and returns whether it was not active before; slower than `insert` on dense frontiers |
 | `remove(v)` | Deactivates `v` |
 | `check(v)` | Returns whether `v` is active |
 | `set(v, value)` | `insert` or `remove` depending on `value` |

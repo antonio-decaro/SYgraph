@@ -36,15 +36,15 @@ void expectAllLevelsEmpty(frontier_t& f) {
   }
 }
 
-// insert() reports whether the element is new.
+// tryInsert() reports whether the element is new.
 void testInsertResult(sycl::queue& q) {
   frontier_t f{q, 100};
   auto bitmap = f.getDeviceFrontier();
   int* results = sycl::malloc_shared<int>(3, q);
   q.single_task([=]() {
-     results[0] = bitmap.insert(42);
-     results[1] = bitmap.insert(42);
-     results[2] = bitmap.insert(43);
+     results[0] = bitmap.tryInsert(42);
+     results[1] = bitmap.tryInsert(42);
+     results[2] = bitmap.tryInsert(43);
    }).wait();
   assert(results[0] == 1 && results[1] == 0 && results[2] == 1);
   sycl::free(results, q);
