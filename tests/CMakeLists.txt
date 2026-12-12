@@ -5,6 +5,7 @@ add_executable(bitmap_frontier frontier/bitmap_frontier.cpp)
 add_executable(mlb_frontier frontier/mlb_frontier.cpp)
 add_executable(mlb_semantics frontier/mlb_semantics.cpp)
 add_executable(mlb_active_frontier_large frontier/mlb_active_frontier_large.cpp)
+add_executable(mlb_vertex_list frontier/mlb_vertex_list.cpp)
 add_executable(bitmap_semantics frontier/bitmap_semantics.cpp)
 add_executable(csr formats/csr.cpp)
 add_executable(coo2csr_weighted formats/coo2csr.cpp)
@@ -75,6 +76,12 @@ add_test(
 add_test(
   NAME mlb_active_frontier_large
   COMMAND mlb_active_frontier_large
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME mlb_vertex_list
+  COMMAND mlb_vertex_list
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
