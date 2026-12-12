@@ -117,10 +117,11 @@ int main(int argc, char** argv) {
   sygraph::graph::Properties properties;
   auto csr = readCSR<float, type_t, type_t>(opts, &properties);
 
+  // In-order: the push search on low-degree graphs then skips the wait after each command.
 #ifdef ENABLE_PROFILING
-  sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::enable_profiling()};
+  sycl::queue q{sycl::gpu_selector_v, {sycl::property::queue::in_order(), sycl::property::queue::enable_profiling()}};
 #else
-  sycl::queue q{sycl::gpu_selector_v};
+  sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::in_order()};
 #endif
 
   printDeviceInfo(q, "[*] ");
