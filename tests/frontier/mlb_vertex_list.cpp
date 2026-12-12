@@ -1,6 +1,7 @@
 #include "test_utils.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 #include <vector>
 
 using frontier_t = sygraph::frontier::Frontier<uint, sygraph::frontier::frontier_type::mlb>;
@@ -63,6 +64,11 @@ void testPattern(sycl::queue& q, size_t n, PredT pattern) {
     built.clear();
     insertWhere(q, built, pattern);
     assert(!built.isVertexListCurrent());
+    bool threw = false;
+    try {
+      (void)built.listedCount();
+    } catch (const std::logic_error&) { threw = true; }
+    assert(threw);
     built.buildVertexList().wait();
     assert(readVertexList(q, built) == elements);
 
@@ -75,6 +81,7 @@ void testPattern(sycl::queue& q, size_t n, PredT pattern) {
     insertWhere(q, tracked, pattern);
     assert(readVertexList(q, tracked) == elements);
     assert(readBits(q, tracked) == bits);
+    assert(tracked.listedCount() == elements.size());
 
     // prepareVertexList() keeps a current list as it is.
     tracked.prepareVertexList().wait();
@@ -85,6 +92,7 @@ void testPattern(sycl::queue& q, size_t n, PredT pattern) {
     expectAllLevelsEmpty(tracked);
     assert(readVertexList(q, tracked).empty());
     assert(tracked.empty());
+    assert(tracked.listedCount() == 0);
 
     // The frontier is usable again after the clear.
     insertWhere(q, tracked, pattern);
