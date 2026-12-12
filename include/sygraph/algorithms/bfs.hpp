@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <algorithm>
 #include <optional>
 
 #include "sygraph/operators/config.hpp"
@@ -13,6 +14,7 @@
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/advance/traverse.hpp>
+#include <sygraph/operators/advance/traverse_async.hpp>
 #include <sygraph/operators/for/for.hpp>
 #ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
@@ -172,18 +174,18 @@ public:
    *              out-edges grew since the previous level.
    * @param beta Hybrid only: switch from pull back to push when the frontier holds fewer than `n / beta` vertices and
    *             shrank since the previous level.
-   * @param traverse_options Push only: how operators::advance::traverse() runs the levels (termination checks, fused
-   *                         mode for small frontiers).
+   * @param async_options Push on low-degree graphs only: how operators::advance::traverseAsync() runs the levels
+   *                      (termination checks, fused mode for small frontiers).
    * @return The number of levels, and which levels ran as push or pull.
    * @throws std::runtime_error if the BFS instance is not initialized.
    */
   BFSRunDetails run(bfs_direction direction = bfs_direction::push,
                     float alpha = 1.0f,
                     float beta = 1.0f,
-                    const sygraph::operators::advance::TraverseOptions& traverse_options = {}) {
+                    const sygraph::operators::advance::AsyncTraverseOptions& async_options = {}) {
     BFSRunDetails details;
     if (!_instance) { throw std::runtime_error("BFS instance not initialized"); }
-    if (direction == bfs_direction::push) { return runPush(traverse_options); }
+    if (direction == bfs_direction::push) { return runPush(async_options); }
 
     auto& G = _instance->G;
     auto& source = _instance->source;
@@ -368,8 +370,12 @@ private:
   GraphType& _g;
   std::unique_ptr<detail::BFSInstance<GraphType>> _instance;
 
-  /// Push-only search: the level loop is operators::advance::traverse().
-  BFSRunDetails runPush(const sygraph::operators::advance::TraverseOptions& options) {
+  /**
+   * Push-only search. Low-degree graphs (road networks, meshes) have many small levels: traverseAsync() avoids a host
+   * synchronisation per level there. Other graphs have a few large levels, where the plain traverse() is faster.
+   */
+  BFSRunDetails runPush(const sygraph::operators::advance::AsyncTraverseOptions& async_options) {
+    using sygraph::operators::load_balancer;
     auto& G = _instance->G;
     auto distances = _instance->distances;
     auto parents = _instance->parents;
@@ -378,17 +384,18 @@ private:
     auto frontier = sygraph::frontier::makeFrontier<sygraph::frontier::frontier_view::vertex, sygraph::frontier::frontier_type::mlb>(G.getQueue(), G);
     frontier.insert(_instance->source);
 
-    const auto result = sygraph::operators::advance::traverse<sygraph::operators::load_balancer::automatic>(
-        G,
-        frontier,
-        [=](auto src, auto dst, auto edge, auto weight, auto ctx) -> bool {
-          if (distances[dst] != size + 1) { return false; }
-          distances[dst] = ctx.level() + 1;
-          // Several sources may race here; any of them is a valid parent (all are on the same level).
-          parents[dst] = src;
-          return true;
-        },
-        options);
+    auto functor = [=](auto src, auto dst, auto edge, auto weight, auto ctx) -> bool {
+      if (distances[dst] != size + 1) { return false; }
+      distances[dst] = ctx.level() + 1;
+      // Several sources may race here; any of them is a valid parent (all are on the same level).
+      parents[dst] = src;
+      return true;
+    };
+
+    const double average_degree = static_cast<double>(G.getEdgeCount()) / static_cast<double>(std::max<size_t>(1, size));
+    const auto result = average_degree < sygraph::operators::automatic_degree_threshold
+                            ? sygraph::operators::advance::traverseAsync<load_balancer::automatic>(G, frontier, functor, async_options)
+                            : sygraph::operators::advance::traverse<load_balancer::workgroup_mapped>(G, frontier, functor);
 
 #ifdef ENABLE_PROFILING
     sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges());

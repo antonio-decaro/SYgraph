@@ -64,7 +64,7 @@ to do. An MLB frontier can therefore also keep a **vertex list**: a flat array o
   `merge()` and `loadState()` make it stale until the next `clear()` or build.
 - After `remove()`, the list may still hold the removed element: operators check membership, so this is harmless.
 
-`advance::traverse` turns tracking on for you (see @ref operators_traverse).
+`advance::traverseAsync` turns tracking on for you (see @ref operators_traverse).
 
 ## Host-side API
 
