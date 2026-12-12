@@ -175,54 +175,29 @@ spread over work-items:
 Most built-in algorithms use `workgroup_mapped`; the push BFS uses `automatic`. Try `bucketing` on graphs whose degree
 distribution is extremely skewed.
 
-### advance::traverse and advance::traverseAsync {#operators_traverse}
+### Advance loops on high-diameter graphs {#operators_sparse_loop}
+
+High-diameter graphs (road networks, meshes) run thousands of small levels, where the per-level costs that do not
+depend on the frontier dominate: scanning the bitmap to check emptiness, resetting every word on clear, launching one
+work-item per bitmap bit, and waiting for each command. The frontier and advance building blocks remove them without
+changing how the loop is written:
 
 ```cpp
-TraverseResult traverse<Lb = workgroup_mapped>(GraphT& graph, Frontier& frontier, LambdaT&& functor,
-                                                const TraverseOptions& options = {});
-TraverseResult traverseAsync<Lb = workgroup_mapped>(GraphT& graph, Frontier& frontier, LambdaT&& functor,
-                                                     const AsyncTraverseOptions& options = {});
+in.setTracking(true);  out.setTracking(true);
+in.clear();            out.clear();             // empty, tracking: the vertex lists are current
+in.insert(source);
+while (in.listedCount() > 0) {                  // 4-byte copy instead of empty()
+  ops::advance::frontier<load_balancer::automatic, frontier_view::vertex, frontier_view::vertex>(
+      G, in, out, functor, frontier::size::infer_from_device);   // reads the list size on the device
+  frontier::swap(in, out);
+  out.clearAsync();                             // resets only the listed words; ordered by an in-order queue
+}
 ```
 
-Both expand `frontier` level by level until it is empty: the loop of a push BFS, written once. Level `l + 1` holds
-the vertices `dst` for which the functor returned true while expanding level `l`. The functor may take a fifth
-argument, a `TraversalContext`, whose `level()` is the level being expanded:
-
-```cpp
-auto result = ops::advance::traverse(G, frontier, [=](auto src, auto dst, auto edge, auto weight, auto ctx) -> bool {
-  if (distances[dst] != unvisited) { return false; }
-  distances[dst] = ctx.level() + 1;
-  return true;
-});
-// result.levels: number of non-empty levels expanded.
-```
-
-**`traverse`** is the plain loop: one bitmap advance per level, then a host synchronisation to check whether the
-frontier is empty. It suits graphs with a few large levels, such as scale-free graphs. `TraverseOptions` has one
-field, `max_levels`.
-
-**`traverseAsync`** is built for high-diameter graphs (road networks, meshes), whose thousands of small levels are
-dominated by fixed per-level costs. "Async" refers to the host: the levels still run one after the other on the device,
-but the host does not wait for each of them.
-
-- The frontiers track their insertions, so the next level's vertex list is built during the advance, work-items map to
-  listed vertices, and the expanded frontier is reset word by word, at a cost proportional to its size.
-- Emptiness is checked every `check_every` levels (one host synchronisation per check).
-- Frontiers of at most `fused_threshold` vertices run in **fused mode**: a single work-group expands level after level
-  in one launch, keeping the frontier in local memory, until the frontier grows past the threshold.
-
-On scale-free graphs, listing the millions of vertices inserted by the middle levels costs more than it saves: use
-`traverse` there. `traverseAsync` does not support `bucketing`.
-
-| `AsyncTraverseOptions` field | Default | Meaning |
-|------------------------------|---------|---------|
-| `check_every` | 4 | Levels between two emptiness checks. Levels run after the frontier became empty do no work. |
-| `max_levels` | unlimited | Stop after this many levels. |
-| `fused` | true | Enable fused mode. |
-| `fused_threshold` | 0 (auto: 4 × work-group size, capped by local memory) | Largest frontier expanded in fused mode. |
-
-Use an in-order queue (`sycl::property::queue::in_order{}`) with `traverseAsync`: on an out-of-order queue, it waits
-for every command before submitting the next.
+With an in-order queue (`sycl::property::queue::in_order{}`), the only host synchronisation per level is
+`listedCount()`; on an out-of-order queue, wait for the advance and the clear. On scale-free graphs, whose middle levels
+insert millions of vertices, tracking every insertion costs more than it saves: keep the plain loop there. The push
+BFS picks between the two by average degree.
 
 ## Filter
 
@@ -335,7 +310,6 @@ inside an advance functor.
 | Operator | Frontier type | Notes |
 |----------|---------------|-------|
 | `advance::frontier` (push) | mlb (or bitmap with `workgroup_mapped`, `bucketing`) | `reuse_active_list` with mlb only; `subgroup_mapped`, `workitem_mapped` need mlb |
-| `advance::traverse`, `advance::traverseAsync` | mlb | push only; `traverseAsync` without `bucketing` |
 | `advance::frontier` (pull, pull_all) | mlb | `workgroup_mapped` or `bucketing` only; no `reuse_active_list` |
 | `advance::vertices` | — (output: mlb) | push only; `workgroup_mapped` or `bucketing` |
 | `filter::external`, `filter::inplace` | mlb | |

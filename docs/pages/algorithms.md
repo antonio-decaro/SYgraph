@@ -43,7 +43,7 @@ std::vector<edge_t>   dist    = bfs.getDistances();  // hops from source; G.getV
 std::vector<vertex_t> parents = bfs.getParents();    // vertex_t(-1) for the source and unreachable vertices
 ```
 
-`run(direction, alpha, beta, async_options)` returns a `BFSRunDetails` with the number of `iterations` and the sets of iterations
+`run(direction, alpha, beta)` returns a `BFSRunDetails` with the number of `iterations` and the sets of iterations
 that ran as `push_steps` and `pull_steps`.
 
 | `bfs_direction` | Behaviour |
@@ -58,13 +58,12 @@ the current level, so the sources that pull accepts are the same as with the cur
 reached at earlier levels are skipped. The heuristic keeps `unexplored` as a running total, updated with the degrees
 of each level's new vertices, instead of recomputing it over the whole graph.
 
-The `push` search runs on @ref operators_traverse "advance::traverseAsync" (with the `automatic` load balancer) when
-the graph's average degree is below 8, as in road networks, and on the plain `advance::traverse` otherwise. The last
-argument of `run()` sets the options of `traverseAsync` (emptiness checks, fused mode for small frontiers).
+When the graph's average degree is below 8, as in road networks, the `push` search runs the
+@ref operators_sparse_loop "sparse advance loop": tracking frontiers, the `automatic` load balancer, a sparse clear
+and a loop condition that reads the vertex list size. Other graphs run the plain loop of bitmap advances.
 
 Hybrid mode does well on low-diameter, scale-free graphs, where a few middle levels cover most of the graph. On
-high-diameter graphs such as road networks, pull rarely pays off: use `push`, whose fused mode removes most of the
-per-level launch and synchronisation cost there. The `bfs` example uses `alpha = 15` and
+high-diameter graphs such as road networks, pull rarely pays off: use `push`. The `bfs` example uses `alpha = 15` and
 `beta = 24` by default. For directed graphs, build the graph with `props.directed = true` so that pull can traverse
 the incoming edges.
 

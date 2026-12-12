@@ -97,69 +97,6 @@ struct WorkgroupMappedContext : AdvanceContextBase<IFW, OFW, Direction, InFronti
   }
 };
 
-/**
- * @brief Local-memory scratch of processTile(): one entry per work-item of the work-group.
- */
-template<typename VertexT, typename EdgeT>
-struct TileScratch {
-  sycl::local_accessor<VertexT, 1> vertices;    ///< The tile's vertices (`no_vertex` for idle work-items).
-  sycl::local_accessor<EdgeT, 1> start_edges;   ///< First out-edge of each vertex.
-  sycl::local_accessor<uint32_t, 1> scan_begins; ///< Exclusive prefix sum of the degrees.
-  sycl::local_accessor<uint32_t, 1> scan_ends;   ///< Inclusive prefix sum of the degrees.
-};
-
-/**
- * @brief Visits every edge of a tile of vertices, one vertex per work-item, spreading the edges evenly over the group.
- *
- * Every work-item of the group must call it (it contains group barriers). For each edge, `skip(slot)` is asked first
- * (slot = the work-item that owns the source), then `on_edge(slot, source, neighbor, edge, weight)` is called.
- *
- * @param active Whether this work-item's `vertex` takes part.
- */
-template<typename GraphDevT, typename SkipFn, typename EdgeFn>
-SYCL_EXTERNAL inline void processTile(const sycl::nd_item<1>& item,
-                                      const GraphDevT& graph_dev,
-                                      typename GraphDevT::vertex_t vertex,
-                                      bool active,
-                                      const TileScratch<typename GraphDevT::vertex_t, typename GraphDevT::edge_t>& scratch,
-                                      SkipFn&& skip,
-                                      EdgeFn&& on_edge) {
-  using vertex_t = typename GraphDevT::vertex_t;
-  using edge_t = typename GraphDevT::edge_t;
-  constexpr vertex_t no_vertex = std::numeric_limits<vertex_t>::max();
-
-  const size_t lid = item.get_local_linear_id();
-  const auto wgroup = item.get_group();
-  const size_t wgroup_size = wgroup.get_local_range(0);
-
-  const uint32_t degree = active ? static_cast<uint32_t>(graph_dev.getDegree(vertex)) : 0U;
-  scratch.vertices[lid] = active ? vertex : no_vertex;
-  scratch.start_edges[lid] = active ? graph_dev.getFirstEdge(vertex) : edge_t{0};
-
-  const uint32_t inclusive_end = sycl::inclusive_scan_over_group(wgroup, degree, sycl::plus<uint32_t>());
-  scratch.scan_begins[lid] = inclusive_end - degree;
-  scratch.scan_ends[lid] = inclusive_end;
-  sycl::group_barrier(wgroup);
-  const uint32_t total_edges = scratch.scan_ends[wgroup_size - 1];
-
-  for (uint32_t edge_rank = static_cast<uint32_t>(lid); edge_rank < total_edges; edge_rank += static_cast<uint32_t>(wgroup_size)) {
-    const uint32_t slot = workgroupMappedUpperBound(&scratch.scan_ends[0], static_cast<uint32_t>(wgroup_size), edge_rank);
-    if (slot >= wgroup_size) { continue; }
-    if (skip(slot)) { continue; }
-
-    const vertex_t source = scratch.vertices[slot];
-    if (source == no_vertex) { continue; }
-
-    const uint32_t local_edge_offset = edge_rank - scratch.scan_begins[slot];
-    const edge_t edge = scratch.start_edges[slot] + static_cast<edge_t>(local_edge_offset);
-    if (edge >= graph_dev.getEdgeCount()) { continue; }
-
-    on_edge(slot, source, graph_dev.getDestinationVertex(edge), edge, graph_dev.getEdgeWeight(edge));
-  }
-
-  sycl::group_barrier(wgroup);
-}
-
 template<sygraph::frontier::frontier_view InFW,
          sygraph::frontier::frontier_view OutFW,
          sygraph::operators::direction Direction,
@@ -167,34 +104,59 @@ template<sygraph::frontier::frontier_view InFW,
          typename ContextT,
          graph::detail::DeviceGraphConcept GraphDevT,
          typename LambdaT>
+// Work-distribution kernel that maps bitmap entries to the most suitable execution granularity.
 struct WorkgroupMappedBitmapKernel {
   using vertex_t = typename GraphDevT::vertex_t;
   using edge_t = typename GraphDevT::edge_t;
+  /// Marks a slot whose vertex is not in the frontier.
+  static constexpr vertex_t no_vertex = std::numeric_limits<vertex_t>::max();
 
+  // Entry point invoked by the SYCL runtime for each work-item.
   void operator()(sycl::nd_item<1> item) const {
     static_assert(InFW != sygraph::frontier::frontier_view::none, "Workgroup-mapped advance requires an input frontier.");
 
     const size_t lid = item.get_local_linear_id();
-    const TileScratch<vertex_t, edge_t> scratch{vertices, start_edges, scan_begins, scan_ends};
+    const auto wgroup = item.get_group();
+    const size_t wgroup_size = wgroup.get_local_range(0);
 
     auto state = context.init(item);
 
     while (context.needToProcess(state)) {
       const vertex_t assigned_vertex = static_cast<vertex_t>(context.getAssignedElement(state));
       const bool vertex_active = context.check(state, assigned_vertex);
-      source_done[lid] = 0; // published by the first barrier of processTile()
+      const uint32_t degree = vertex_active ? static_cast<uint32_t>(graph_dev.getDegree(assigned_vertex)) : 0U;
 
-      processTile(
-          item,
-          graph_dev,
-          assigned_vertex,
-          vertex_active,
-          scratch,
-          [&](uint32_t slot) { return shouldShortCircuitSlot(slot); },
-          [&](uint32_t slot, vertex_t source, vertex_t neighbor, edge_t edge, const auto& weight) {
-            processEdge(state, source, neighbor, edge, weight, slot);
-          });
+      vertices[lid] = vertex_active ? assigned_vertex : no_vertex;
+      start_edges[lid] = vertex_active ? graph_dev.getFirstEdge(assigned_vertex) : edge_t{0};
 
+      const uint32_t inclusive_end = sycl::inclusive_scan_over_group(wgroup, degree, sycl::plus<uint32_t>());
+      const uint32_t exclusive_begin = inclusive_end - degree;
+
+      scan_begins[lid] = exclusive_begin;
+      scan_ends[lid] = inclusive_end;
+      source_done[lid] = 0;
+      sycl::group_barrier(wgroup);
+      // The last lane's inclusive prefix sum is the total number of edges assigned to the work-group.
+      const uint32_t total_edges = scan_ends[wgroup_size - 1];
+
+      for (uint32_t edge_rank = static_cast<uint32_t>(lid); edge_rank < total_edges; edge_rank += static_cast<uint32_t>(wgroup_size)) {
+        const uint32_t slot = workgroupMappedUpperBound(&scan_ends[0], static_cast<uint32_t>(wgroup_size), edge_rank);
+        if (slot >= wgroup_size) { continue; }
+        if (shouldShortCircuitSlot(slot)) { continue; }
+
+        const vertex_t source = vertices[slot];
+        if (source == no_vertex) { continue; }
+
+        const uint32_t local_edge_offset = edge_rank - scan_begins[slot];
+        const edge_t edge = start_edges[slot] + static_cast<edge_t>(local_edge_offset);
+        if (edge >= graph_dev.getEdgeCount()) { continue; }
+
+        const auto weight = graph_dev.getEdgeWeight(edge);
+        const auto neighbor = graph_dev.getDestinationVertex(edge);
+        processEdge(state, source, neighbor, edge, weight, slot);
+      }
+
+      sycl::group_barrier(wgroup);
       context.completeIteration(state);
     }
   }

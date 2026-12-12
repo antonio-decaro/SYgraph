@@ -65,7 +65,7 @@ int main() {
   auto components_graph = sygraph::tests::buildGraph(q, components);
   runAll(q, components_graph, components, {0, 1});
 
-  // Road-like grid: thousands of small levels, mostly expanded in fused mode by the push search.
+  // Road-like grid: thousands of small levels, where the push search runs the sparse (tracking) loop.
   const auto grid = sygraph::tests::gen::gridGraph(200, 50);
   auto grid_graph = sygraph::tests::buildGraph(q, grid);
   runAll(q, grid_graph, grid, {0, 200 * 25 + 100});

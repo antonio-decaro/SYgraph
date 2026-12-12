@@ -64,7 +64,9 @@ to do. An MLB frontier can therefore also keep a **vertex list**: a flat array o
   `merge()` and `loadState()` make it stale until the next `clear()` or build.
 - After `remove()`, the list may still hold the removed element: operators check membership, so this is harmless.
 
-`advance::traverseAsync` turns tracking on for you (see @ref operators_traverse).
+- `listedCount()` returns the number of listed elements with a 4-byte copy instead of a scan of the bitmap. It is
+  exact while only insertions happened since the last clear, so `listedCount() == 0` can replace `empty()` in a push
+  loop (see @ref operators_sparse_loop).
 
 ## Host-side API
 
@@ -81,6 +83,7 @@ These methods are called from host code. Each one launches a small kernel and **
 | `clearAsync()` | Like `clear()`, without waiting: returns an event |
 | `setTracking(on)` / `isTracking()` | Append new elements to the vertex list (see above) |
 | `buildVertexList()` / `prepareVertexList()` | Build the vertex list (always / only if not current); non-blocking |
+| `listedCount()` | Number of listed elements (needs a current vertex list) |
 | `merge(other)` | Union: `this ∪= other` |
 | `intersect(other)` | Intersection: `this ∩= other` |
 | `saveState()` / `loadState(state)` | Snapshots the bitmap and restores it later (see below) |

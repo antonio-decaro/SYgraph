@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <stdexcept>
 #include <vector>
 
 #include <sygraph/frontier/work_list.hpp>
@@ -566,6 +567,22 @@ public:
 
   /// @brief Whether the vertex list holds every element, so operators can use it without rebuilding it.
   bool isVertexListCurrent() const { return _bitmap.isTracking() && _list_valid; }
+
+  /**
+   * @brief Returns the number of listed elements: one 4-byte read instead of a scan of the bitmap. Blocking.
+   *
+   * Requires a current vertex list (isVertexListCurrent()). It is the exact size while only insertions happened since
+   * the list was built or the frontier cleared; elements removed afterwards are still counted. Where that holds (e.g. a
+   * push loop of advances), `listedCount() == 0` replaces empty() at a fraction of its cost on large graphs.
+   *
+   * @throws std::logic_error if the vertex list is not current.
+   */
+  size_t listedCount() const {
+    if (!isVertexListCurrent()) { throw std::logic_error("FrontierMLB::listedCount: the vertex list is not current"); }
+    uint32_t count = 0;
+    _queue.copy(_bitmap.getVertexList().getCount(), &count, 1).wait_and_throw();
+    return static_cast<size_t>(count);
+  }
 
   /**
    * @brief Rebuilds the vertex list from the bitmap. Non-blocking.
