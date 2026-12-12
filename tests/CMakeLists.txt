@@ -53,7 +53,13 @@ get_filename_component(SYGRAPH_TEST_COMPILER_DIR "${CMAKE_CXX_COMPILER}" DIRECTO
 get_filename_component(SYGRAPH_TEST_ONEAPI_ROOT "${SYGRAPH_TEST_COMPILER_DIR}/.." ABSOLUTE)
 set(SYGRAPH_TEST_ENV "")
 if (EXISTS "${SYGRAPH_TEST_ONEAPI_ROOT}/lib")
-  list(APPEND SYGRAPH_TEST_ENV "LD_LIBRARY_PATH=${SYGRAPH_TEST_ONEAPI_ROOT}/lib")
+  # Prepend to the configure-time library path instead of replacing it: the runtime also needs the other libraries on
+  # it (with the compiler's folder alone, SYCL binaries crash at startup on some systems).
+  set(SYGRAPH_TEST_LD_PATH "${SYGRAPH_TEST_ONEAPI_ROOT}/lib")
+  if (DEFINED ENV{LD_LIBRARY_PATH} AND NOT "$ENV{LD_LIBRARY_PATH}" STREQUAL "")
+    string(APPEND SYGRAPH_TEST_LD_PATH ":$ENV{LD_LIBRARY_PATH}")
+  endif()
+  list(APPEND SYGRAPH_TEST_ENV "LD_LIBRARY_PATH=${SYGRAPH_TEST_LD_PATH}")
 endif()
 
 add_test(

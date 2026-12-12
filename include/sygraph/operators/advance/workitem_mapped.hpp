@@ -34,11 +34,12 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
   static_assert(VertexListFrontier<InFrontierT>, "workitem_mapped advance requires an MLB input frontier.");
 
   sycl::queue& q = graph.getQueue();
+  // Build the launch first: it allocates the vertex list on first use, and the device views below must see it.
+  const auto config = buildVertexListLaunchConfig(in, expected_size, q);
   auto graph_dev = graph.getDeviceGraph();
   auto in_dev = in.getDeviceFrontier();
   auto out_dev = out.getDeviceFrontier();
   const size_t num_nodes = graph.getVertexCount();
-  const auto config = buildVertexListLaunchConfig(in, expected_size, q);
 
   using vertex_t = typename decltype(graph_dev)::vertex_t;
   using edge_t = typename decltype(graph_dev)::edge_t;
