@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <sycl/sycl.hpp>
 
@@ -11,6 +12,7 @@
 #include <sygraph/frontier/frontier_settings.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/bucketing.hpp>
+#include <sygraph/operators/advance/subgroup_mapped.hpp>
 #include <sygraph/operators/advance/workgroup_mapped.hpp>
 #include <sygraph/operators/advance/workitem_mapped.hpp>
 #include <sygraph/operators/config.hpp>
@@ -58,7 +60,7 @@ template<sygraph::operators::load_balancer Lb,
          frontier::frontier_type FrontierType>
 sygraph::Event vertices(GraphT& graph, sygraph::frontier::Frontier<T, FrontierType>& out, LambdaT&& functor) {
   auto in = sygraph::frontier::Frontier<bool, sygraph::frontier::frontier_type::none>{};
-  if constexpr (Lb == sygraph::operators::load_balancer::workgroup_mapped) {
+  if constexpr (Lb == sygraph::operators::load_balancer::workgroup_mapped || Lb == sygraph::operators::load_balancer::automatic) {
     return sygraph::operators::advance::detail::workgroup_mapped::
         launchBitmapKernel<sygraph::frontier::frontier_view::graph, FW, sygraph::operators::direction::push, T>(
             graph, in, out, std::forward<LambdaT>(functor), sygraph::frontier::size::fetch_from_memory);
@@ -100,6 +102,51 @@ sygraph::Event vertices(GraphT& graph, LambdaT&& functor) {
   return vertices<Lb, sygraph::frontier::frontier_view::none>(graph, out, std::forward<LambdaT>(functor));
 }
 
+namespace detail {
+
+/**
+ * @brief Launches the advance kernel of the load balancer `Lb`.
+ */
+template<sygraph::operators::direction Direction,
+         sygraph::operators::load_balancer Lb,
+         frontier::frontier_view InView,
+         frontier::frontier_view OutView,
+         typename T,
+         typename GraphT,
+         typename InFrontierT,
+         typename OutFrontierT,
+         typename LambdaT>
+sygraph::Event dispatch(GraphT& graph, InFrontierT& in, OutFrontierT& out, LambdaT&& functor, frontier::size::frontier_size_t expected_size) {
+  using sygraph::operators::load_balancer;
+  constexpr bool vertex_list_push = !sygraph::operators::is_pull<Direction>() && InView == frontier::frontier_view::vertex
+                                    && VertexListFrontier<InFrontierT>;
+
+  if constexpr (Lb == load_balancer::workitem_mapped || Lb == load_balancer::subgroup_mapped) {
+    static_assert(vertex_list_push, "workitem_mapped and subgroup_mapped support push advances over an MLB vertex frontier only.");
+    if constexpr (Lb == load_balancer::workitem_mapped) {
+      return workitem_mapped::launch<InView, OutView>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
+    } else {
+      return subgroup_mapped::launch<InView, OutView>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
+    }
+  } else if constexpr (Lb == load_balancer::workgroup_mapped) {
+    return workgroup_mapped::launchBitmapKernel<InView, OutView, Direction, T>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
+  } else if constexpr (Lb == load_balancer::bucketing) {
+    return bucketing::launchBitmapKernel<InView, OutView, Direction, T>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
+  } else if constexpr (Lb == load_balancer::automatic) {
+    if constexpr (vertex_list_push) {
+      const double average_degree = static_cast<double>(graph.getEdgeCount()) / static_cast<double>(std::max<size_t>(1, graph.getVertexCount()));
+      if (average_degree < sygraph::operators::automatic_degree_threshold) {
+        return subgroup_mapped::launch<InView, OutView>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
+      }
+    }
+    return workgroup_mapped::launchBitmapKernel<InView, OutView, Direction, T>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
+  } else {
+    throw std::runtime_error("Load balancer not implemented");
+  }
+}
+
+} // namespace detail
+
 /**
  * @brief Visits the edges of the vertices in a frontier, collecting vertices into an output frontier.
  *
@@ -140,7 +187,7 @@ sygraph::Event vertices(GraphT& graph, LambdaT&& functor) {
  *
  * @return A `sygraph::Event` representing the completion of the frontier processing.
  *
- * @throws std::runtime_error If the specified load balancer is not implemented (e.g., `subgroup_mapped`).
+ * @throws std::runtime_error If the specified load balancer is not implemented.
  */
 template<sygraph::operators::direction Direction,
          sygraph::operators::load_balancer Lb,
@@ -155,17 +202,7 @@ sygraph::Event frontier(GraphT& graph,
                         sygraph::frontier::Frontier<T, FrontierType>& out,
                         LambdaT&& functor,
                         frontier::size::frontier_size_t expected_size = sygraph::frontier::size::fetch_from_memory) {
-  if constexpr (Lb == sygraph::operators::load_balancer::workitem_mapped) {
-    return sygraph::operators::advance::detail::workitem_mapped::frontier<InView, OutView>(graph, in, out, std::forward<LambdaT>(functor));
-  } else if constexpr (Lb == sygraph::operators::load_balancer::workgroup_mapped) {
-    return sygraph::operators::advance::detail::workgroup_mapped::launchBitmapKernel<InView, OutView, Direction, T>(
-        graph, in, out, std::forward<LambdaT>(functor), expected_size);
-  } else if constexpr (Lb == sygraph::operators::load_balancer::bucketing) {
-    return sygraph::operators::advance::detail::bucketing::launchBitmapKernel<InView, OutView, Direction, T>(
-        graph, in, out, std::forward<LambdaT>(functor), expected_size);
-  } else {
-    throw std::runtime_error("Load balancer not implemented");
-  }
+  return detail::dispatch<Direction, Lb, InView, OutView, T>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
 }
 
 /**
@@ -185,17 +222,8 @@ sygraph::Event frontier(GraphT& graph,
                         sygraph::frontier::Frontier<T, FrontierType>& out,
                         LambdaT&& functor,
                         frontier::size::frontier_size_t expected_size = sygraph::frontier::size::fetch_from_memory) {
-  if constexpr (Lb == sygraph::operators::load_balancer::workitem_mapped) {
-    return sygraph::operators::advance::detail::workitem_mapped::frontier<InView, OutView>(graph, in, out, std::forward<LambdaT>(functor));
-  } else if constexpr (Lb == sygraph::operators::load_balancer::workgroup_mapped) {
-    return sygraph::operators::advance::detail::workgroup_mapped::launchBitmapKernel<InView, OutView, sygraph::operators::direction::push, T>(
-        graph, in, out, std::forward<LambdaT>(functor), expected_size);
-  } else if constexpr (Lb == sygraph::operators::load_balancer::bucketing) {
-    return sygraph::operators::advance::detail::bucketing::launchBitmapKernel<InView, OutView, sygraph::operators::direction::push, T>(
-        graph, in, out, std::forward<LambdaT>(functor), expected_size);
-  } else {
-    throw std::runtime_error("Load balancer not implemented");
-  }
+  return detail::dispatch<sygraph::operators::direction::push, Lb, InView, OutView, T>(
+      graph, in, out, std::forward<LambdaT>(functor), expected_size);
 }
 
 /**

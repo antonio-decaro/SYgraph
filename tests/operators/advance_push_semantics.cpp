@@ -134,6 +134,9 @@ template<typename GraphT>
 void runGraph(sycl::queue& q, GraphT& graph, const csr_t& csr) {
   runAll<load_balancer::workgroup_mapped, frontier_type::mlb>(q, graph, csr);
   runAll<load_balancer::bucketing, frontier_type::mlb>(q, graph, csr);
+  runAll<load_balancer::subgroup_mapped, frontier_type::mlb>(q, graph, csr);
+  runAll<load_balancer::workitem_mapped, frontier_type::mlb>(q, graph, csr);
+  runAll<load_balancer::automatic, frontier_type::mlb>(q, graph, csr);
   runAll<load_balancer::workgroup_mapped, frontier_type::bitmap>(q, graph, csr);
   runAll<load_balancer::bucketing, frontier_type::bitmap>(q, graph, csr);
   runVertices<load_balancer::workgroup_mapped>(q, graph, csr);

@@ -14,11 +14,15 @@ namespace operators {
  * @brief Strategy an advance operator uses to distribute the edges of the active vertices over work-items.
  */
 enum class load_balancer {
-  workitem_mapped,  /**< One work-item per active vertex. Push only, bitmap frontier only. Unbalanced on skewed graphs. */
-  subgroup_mapped,  /**< Not implemented: selecting it throws `std::runtime_error`. */
+  workitem_mapped,  /**< One work-item per active vertex visits all its edges. Push only, MLB frontier only. Unbalanced on skewed graphs. */
+  subgroup_mapped,  /**< A sub-group splits the edges of one vertex per work-item, with a sub-group prefix sum and no work-group barriers. Push only, MLB frontier only. Suits low-degree graphs. */
   workgroup_mapped, /**< A work-group splits the edges of a tile of vertices evenly, using a prefix sum of their degrees. The default choice. */
   bucketing,        /**< Vertices are bucketed by degree and processed by a work-group, a sub-group or a single work-item. */
+  automatic,        /**< `subgroup_mapped` for push advances over an MLB frontier on graphs whose average degree is below `automatic_degree_threshold`, `workgroup_mapped` otherwise. */
 };
+
+/// @brief Average degree (edges / vertices) below which `load_balancer::automatic` picks `subgroup_mapped`.
+inline constexpr double automatic_degree_threshold = 8.0;
 
 /**
  * @brief Direction in which an advance operator traverses the edges.
