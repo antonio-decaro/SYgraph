@@ -33,6 +33,7 @@ no frontier", and `none` means "no output frontier".
 | `frontier_type` | Status | Description |
 |-----------------|--------|-------------|
 | `mlb` (default) | **Recommended** | Multi-level bitmap. Supported by every operator except `intersection`. |
+| `sparse` | For high-diameter graphs | List of the elements plus a flat bitmap. Per-level costs proportional to the frontier. Push `advance` only; no `remove`. |
 | `bitmap` | Deprecated | Single-level bitmap. Required only by `intersection::execute`. |
 
 ### How the multi-level bitmap works
@@ -51,22 +52,26 @@ the first one built instead of rebuilding it: see `frontier::size::reuse_active_
 Because a word maps to a sub-group, `BITMAP_SIZE` should equal the device's sub-group size (see
 @ref configuration).
 
-### Vertex list and tracking
+### How the sparse frontier works
 
-On sparse frontiers, as in road networks, most bits of an active word are zero, so most of its work-items have nothing
-to do. An MLB frontier can therefore also keep a **vertex list**: a flat array of its elements.
+On high-diameter graphs such as road networks, a BFS runs thousands of levels of a few hundred vertices each. With a
+bitmap frontier, every level then pays costs that grow with the graph, not with the frontier: `empty()` scans the
+bitmap, `clear()` writes all of it, and the advance launches one work-item per bit of each active word, most of them
+idle. The `sparse` frontier keeps a **list** of its elements next to a flat bitmap:
 
-- `setTracking(true)` makes every `insert()` that adds a new element also append it to the list (one atomic per new
-  element, and insert() then waits for the word's previous value, like `tryInsert()`). The list is allocated on first use, 4 bytes per element of the frontier's range.
-- While the list is current (`isVertexListCurrent()`), push advances map one work-item to each listed vertex, and
-  `clear()` resets only the words holding listed vertices.
-- `buildVertexList()` builds the list from the bitmap; `prepareVertexList()` does so only when the list is not current.
-  `merge()` and `loadState()` make it stale until the next `clear()` or build.
-- After `remove()`, the list may still hold the removed element: operators check membership, so this is harmless.
+- `insert(v)` sets `v`'s bit with an atomic fetch-or and, if the bit was not set, appends `v` to the list. The bitmap
+  only deduplicates: each element is listed once. On the device, `insert` returns whether `v` was added.
+- A push advance launches one work-item per listed element.
+- `size()` and `empty()` read the list counter (one 4-byte copy).
+- `clear()` resets only the bitmap words of the listed elements, then the counter; `clearAsync()` does the same
+  without waiting.
 
-- `listedCount()` returns the number of listed elements with a 4-byte copy instead of a scan of the bitmap. It is
-  exact while only insertions happened since the last clear, so `listedCount() == 0` can replace `empty()` in a push
-  loop (see @ref operators_sparse_loop).
+On scale-free graphs, whose middle levels insert millions of vertices, listing every insert costs more than it saves:
+use `mlb` there. The push BFS picks the frontier type by the graph's average degree.
+
+Frontier types can be mixed where an operator only inserts into its output: e.g. a push advance can read a `sparse`
+frontier and write into an `mlb` one. The device views of all frontier types satisfy
+`sygraph::frontier::ElementFrontierDevice` (`insert(v)` and `check(v)`).
 
 ## Host-side API
 
@@ -79,11 +84,7 @@ These methods are called from host code. Each one launches a small kernel and **
 | `check(v)` | Returns whether `v` is active |
 | `empty()` | Returns `true` if no element is active |
 | `size()` | Number of active elements (a population count) |
-| `clear()` | Deactivates every element (only the listed words when the vertex list is current) |
-| `clearAsync()` | Like `clear()`, without waiting: returns an event |
-| `setTracking(on)` / `isTracking()` | Append new elements to the vertex list (see above) |
-| `buildVertexList()` / `prepareVertexList()` | Build the vertex list (always / only if not current); non-blocking |
-| `listedCount()` | Number of listed elements (needs a current vertex list) |
+| `clear()` | Deactivates every element |
 | `merge(other)` | Union: `this ∪= other` |
 | `intersect(other)` | Intersection: `this ∩= other` |
 | `saveState()` / `loadState(state)` | Snapshots the bitmap and restores it later (see below) |
@@ -111,8 +112,7 @@ use atomic operations on the bitmap words.
 
 | Method | Effect |
 |--------|--------|
-| `insert(v)` | Activates `v` (fire-and-forget atomics); while tracking, lists it if new |
-| `tryInsert(v)` | Activates `v` and returns whether it was not active before; slower than `insert` on dense frontiers |
+| `insert(v)` | Activates `v` |
 | `remove(v)` | Deactivates `v` |
 | `check(v)` | Returns whether `v` is active |
 | `set(v, value)` | `insert` or `remove` depending on `value` |

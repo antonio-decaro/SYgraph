@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <optional>
-#include <type_traits>
 
 #include "sygraph/operators/config.hpp"
 #include <sycl/sycl.hpp>
@@ -179,6 +178,7 @@ public:
   BFSRunDetails run(bfs_direction direction = bfs_direction::push, float alpha = 1.0f, float beta = 1.0f) {
     BFSRunDetails details;
     if (!_instance) { throw std::runtime_error("BFS instance not initialized"); }
+    if (direction == bfs_direction::push && useSparseFrontier()) { return runSparsePush(); }
 
     auto& G = _instance->G;
     auto& source = _instance->source;
@@ -194,23 +194,6 @@ public:
 
     auto in_frontier = sygraph::frontier::makeFrontier<frontier_view_t::vertex, frontier_impl_t::mlb>(queue, G);
     auto out_frontier = sygraph::frontier::makeFrontier<frontier_view_t::vertex, frontier_impl_t::mlb>(queue, G);
-
-    // Push-only searches on low-degree graphs (road networks, meshes) run thousands of small levels, where the per-level
-    // costs that do not depend on the frontier dominate: the frontiers then track their insertions, so each advance maps
-    // work-items to the listed vertices, the clear resets only the listed words, the loop condition reads the list size
-    // instead of scanning the bitmap, and the advance reads its size on the device. Graphs with a few large levels keep
-    // the plain loop, where tracking every insertion would cost more than it saves.
-    const size_t vertex_count = G.getVertexCount();
-    const double average_degree = static_cast<double>(G.getEdgeCount()) / static_cast<double>(std::max<size_t>(1, vertex_count));
-    const bool sparse = direction == bfs_direction::push && average_degree < sygraph::operators::automatic_degree_threshold;
-    // Waiting for each command is only needed when the queue does not order them.
-    const bool wait_each = !sparse || !queue.is_in_order();
-    if (sparse) {
-      in_frontier.setTracking(true);
-      out_frontier.setTracking(true);
-      in_frontier.clear(); // empty and tracking: the (empty) vertex list is current from here
-      out_frontier.clear();
-    }
 
     in_frontier.insert(source);
 
@@ -234,8 +217,8 @@ public:
 
     sygraph::Event e;
 
-    auto push_step = [&](auto lb, sygraph::frontier::size::frontier_size_t expected_size) {
-      return sygraph::operators::advance::frontier<decltype(lb)::value, frontier_view_t::vertex, frontier_view_t::vertex>(
+    auto push_step = [&](sygraph::frontier::size::frontier_size_t expected_size) {
+      return sygraph::operators::advance::frontier<load_balance_t::workgroup_mapped, frontier_view_t::vertex, frontier_view_t::vertex>(
           G,
           in_frontier,
           out_frontier,
@@ -284,23 +267,15 @@ public:
     // so the next push advance can skip rebuilding the same list.
     bool list_current = false;
 
-    using workgroup_mapped_t = std::integral_constant<load_balance_t, load_balance_t::workgroup_mapped>;
-    using automatic_t = std::integral_constant<load_balance_t, load_balance_t::automatic>;
-    auto frontier_empty = [&]() { return sparse ? in_frontier.listedCount() == 0 : in_frontier.empty(); };
-
-    while (!frontier_empty()) {
-      if (sparse) {
-        e = push_step(automatic_t{}, sygraph::frontier::size::infer_from_device);
-        details.push_steps.insert(iter);
-      } else if (push) {
-        e = push_step(workgroup_mapped_t{},
-                      list_current ? sygraph::frontier::size::reuse_active_list : sygraph::frontier::size::fetch_from_memory);
+    while (!in_frontier.empty()) {
+      if (push) {
+        e = push_step(list_current ? sygraph::frontier::size::reuse_active_list : sygraph::frontier::size::fetch_from_memory);
         details.push_steps.insert(iter);
       } else {
         e = pull_step();
         details.pull_steps.insert(iter);
       }
-      if (wait_each) { e.waitAndThrow(); }
+      e.waitAndThrow();
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "advance");
 #endif
@@ -322,11 +297,7 @@ public:
       // The degree reduction built the next input frontier's active list.
       list_current = hybrid && push;
       sygraph::frontier::swap(in_frontier, out_frontier);
-      if (wait_each) {
-        out_frontier.clear();
-      } else {
-        out_frontier.clearAsync(); // ordered before the next advance by the in-order queue
-      }
+      out_frontier.clear();
       iter++;
     }
 
@@ -391,6 +362,70 @@ public:
 private:
   GraphType& _g;
   std::unique_ptr<detail::BFSInstance<GraphType>> _instance;
+
+  /**
+   * Whether a push search should use sparse frontiers: on low-degree graphs (road networks, meshes), whose thousands of
+   * small levels are dominated by per-level costs that grow with the graph in the MLB frontier.
+   */
+  bool useSparseFrontier() const {
+    const auto& G = _instance->G;
+    const double average_degree = static_cast<double>(G.getEdgeCount()) / static_cast<double>(std::max<size_t>(1, G.getVertexCount()));
+    return average_degree < sygraph::operators::automatic_degree_threshold;
+  }
+
+  /**
+   * Push search over sparse frontiers: each level costs time proportional to the frontier. The advance reads the
+   * frontier's size on the device; on an in-order queue the only host synchronisation per level is the loop condition.
+   */
+  BFSRunDetails runSparsePush() {
+    using sygraph::frontier::frontier_type;
+    using sygraph::frontier::frontier_view;
+    auto& G = _instance->G;
+    auto distances = _instance->distances;
+    auto parents = _instance->parents;
+    const size_t size = G.getVertexCount();
+    sycl::queue& queue = G.getQueue();
+    // Waiting for each command is only needed when the queue does not order them.
+    const bool wait_each = !queue.is_in_order();
+
+    auto in_frontier = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::sparse>(queue, G);
+    auto out_frontier = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::sparse>(queue, G);
+    in_frontier.insert(_instance->source);
+
+    BFSRunDetails details;
+    int iter = 0;
+    while (!in_frontier.empty()) {
+      auto e = sygraph::operators::advance::frontier<sygraph::operators::load_balancer::automatic, frontier_view::vertex, frontier_view::vertex>(
+          G,
+          in_frontier,
+          out_frontier,
+          [=](auto src, auto dst, auto edge, auto weight) -> bool {
+            if (distances[dst] == size + 1) {
+              distances[dst] = iter + 1;
+              // Several sources may race here; any of them is a valid parent (all are at distance iter).
+              parents[dst] = src;
+              return true;
+            }
+            return false;
+          },
+          sygraph::frontier::size::infer_from_device);
+      if (wait_each) { e.waitAndThrow(); }
+#ifdef ENABLE_PROFILING
+      sygraph::Profiler::addEvent(e, "advance");
+#endif
+      details.push_steps.insert(iter);
+      sygraph::frontier::swap(in_frontier, out_frontier);
+      auto clear_e = out_frontier.clearAsync();
+      if (wait_each) { clear_e.waitAndThrow(); }
+      iter++;
+    }
+
+#ifdef ENABLE_PROFILING
+    sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges());
+#endif
+    details.iterations = iter;
+    return details;
+  }
 
   /// Out- and in-degree sums over a frontier's vertices.
   struct FrontierDegrees {

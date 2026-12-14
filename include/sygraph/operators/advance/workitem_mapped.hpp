@@ -31,10 +31,9 @@ template<sygraph::frontier::frontier_view InFW,
          typename LambdaT>
 sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& out, LambdaT&& functor, int expected_size) {
   static_assert(InFW == sygraph::frontier::frontier_view::vertex, "workitem_mapped advance requires a vertex input frontier.");
-  static_assert(VertexListFrontier<InFrontierT>, "workitem_mapped advance requires an MLB input frontier.");
+  static_assert(VertexListFrontier<InFrontierT>, "workitem_mapped advance requires a sparse input frontier.");
 
   sycl::queue& q = graph.getQueue();
-  // Build the launch first: it allocates the vertex list on first use, and the device views below must see it.
   const auto config = buildVertexListLaunchConfig(in, expected_size, q);
   auto graph_dev = graph.getDeviceGraph();
   auto in_dev = in.getDeviceFrontier();
@@ -52,8 +51,7 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
       const size_t stride = item.get_global_range(0);
       for (size_t i = item.get_global_linear_id(); i < listed; i += stride) {
         const vertex_t vertex = static_cast<vertex_t>(list[static_cast<uint32_t>(i)]);
-        // The list may also hold removed elements: check membership.
-        if (vertex >= num_nodes || !in_dev.check(vertex)) { continue; }
+        if (vertex >= num_nodes) { continue; }
         const edge_t first = graph_dev.getFirstEdge(vertex);
         const edge_t last = first + static_cast<edge_t>(graph_dev.getDegree(vertex));
         for (edge_t edge = first; edge < last; ++edge) {

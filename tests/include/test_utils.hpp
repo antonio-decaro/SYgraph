@@ -167,8 +167,8 @@ void insertWhere(sycl::queue& q, const FrontierT& frontier, PredT pred, bool ins
      if (!pred(idx[0])) { return; }
      if (insert) {
        bitmap.insert(idx[0]);
-     } else {
-       bitmap.remove(idx[0]);
+     } else if constexpr (requires { bitmap.remove(idx[0]); }) {
+       bitmap.remove(idx[0]); // the sparse frontier has no remove()
      }
    }).wait();
 }

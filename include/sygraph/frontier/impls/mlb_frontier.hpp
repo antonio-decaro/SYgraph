@@ -4,10 +4,6 @@
  */
 #pragma once
 
-#include <stdexcept>
-#include <vector>
-
-#include <sygraph/frontier/work_list.hpp>
 #include <sygraph/operators/config.hpp>
 #include <sygraph/sycl/event.hpp>
 #include <sygraph/utils/config.hpp>
@@ -96,38 +92,17 @@ public:
     }
   }
 
-  /**
-   * @brief Atomically adds `idx` to the frontier, marking it on every level.
-   *
-   * Fire-and-forget: the atomic ORs do not wait for the previous word value, which keeps dense frontiers (millions of
-   * inserts per level) fast. While the frontier tracks insertions (FrontierMLB::setTracking()) it behaves as
-   * tryInsert(), since listing an element requires knowing whether it is new.
-   *
-   * @return True, or, while tracking, whether `idx` is new.
-   */
+  /// @brief Atomically adds `idx` to the frontier, marking it on every level. Always returns true.
   SYCL_EXTERNAL inline bool insert(T idx) const {
-    if (_tracking) { return tryInsert(idx); }
-    setUpperLevels<0>(idx);
-    return true;
-  }
-
-  /**
-   * @brief Atomically adds `idx` to the frontier and reports whether it is new.
-   *
-   * Waits for the previous word value (an atomic fetch-or), so it costs more than insert() on dense frontiers. A new
-   * element is appended to the vertex list while the frontier tracks insertions.
-   *
-   * @return True if `idx` was not in the frontier before this call.
-   */
-  SYCL_EXTERNAL inline bool tryInsert(T idx) const {
-    const bitmap_type mask = static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (idx % _range));
-    bitmap_type& word = _data[0][getBitmapIndex(idx)];
-    // The plain read skips the atomic for elements already present; the fetch-or below settles races.
-    if (word & mask) { return false; }
-    sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(word);
-    if (ref.fetch_or(mask) & mask) { return false; }
-    setUpperLevels<1>(idx);
-    if (_tracking) { _vertex_list.append(idx); }
+#pragma unroll
+    for (uint16_t i = 0; i < Levels; i++) {
+      T lidx = idx;
+      for (uint16_t _ = 0; _ < i; _++) { lidx /= _range; } // the index must be divided by the range^level
+      if (!(_data[i][getBitmapIndex(lidx)] & (static_cast<bitmap_type>(1) << (lidx % _range)))) {
+        sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(_data[i][getBitmapIndex(lidx)]);
+        ref |= static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (lidx % _range));
+      }
+    }
     return true;
   }
 
@@ -155,32 +130,12 @@ public:
 
   SYCL_EXTERNAL inline bool empty(uint32_t el_idx, uint16_t level) const { return _data[level][el_idx]; }
 
-  /// @brief Marks `idx` on levels `First` and above, skipping the atomic where the bit is already set.
-  template<uint16_t First>
-  SYCL_EXTERNAL inline void setUpperLevels(T idx) const {
-#pragma unroll
-    for (uint16_t i = First; i < Levels; i++) {
-      T lidx = idx;
-      for (uint16_t _ = 0; _ < i; _++) { lidx /= _range; } // the index must be divided by the range^level
-      if (!(_data[i][getBitmapIndex(lidx)] & (static_cast<bitmap_type>(1) << (lidx % _range)))) {
-        sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(_data[i][getBitmapIndex(lidx)]);
-        ref |= static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (lidx % _range));
-      }
-    }
-  }
-
   /// @brief Returns the index of the level-0 word that holds element `idx`.
   SYCL_EXTERNAL inline const uint32_t getBitmapIndex(T idx) const { return static_cast<uint32_t>(idx / _range); }
 
   SYCL_EXTERNAL inline int* getOffsets() const { return _offsets; }
 
   SYCL_EXTERNAL inline uint32_t* getOffsetsSize() const { return _offsets_size; }
-
-  /// @brief The vertex list: every element of the frontier while it tracks insertions (see FrontierMLB::setTracking()).
-  SYCL_EXTERNAL inline const WorkListDevice<T>& getVertexList() const { return _vertex_list; }
-
-  /// @brief Whether insert() appends new elements to the vertex list.
-  SYCL_EXTERNAL inline bool isTracking() const { return _tracking; }
 
   SYCL_EXTERNAL inline uint32_t getBitmapSize(const uint level) const { return _size[level]; }
 
@@ -200,10 +155,6 @@ public:
 
   void setOffsetsSize(uint32_t* offsets_size) { this->_offsets_size = offsets_size; }
 
-  void setVertexList(const WorkListDevice<T>& list) { this->_vertex_list = list; }
-
-  void setTracking(bool tracking) { this->_tracking = tracking; }
-
 protected:
   uint _range;                ///< The range of the bitmap.
   T _num_elems;               ///< The number of elements in the bitmap.
@@ -212,9 +163,6 @@ protected:
 
   int* _offsets;
   uint32_t* _offsets_size;
-
-  WorkListDevice<T> _vertex_list; ///< Every element of the frontier, while `_tracking` is set.
-  bool _tracking = false;         ///< Whether insert() appends new elements to `_vertex_list`.
 };
 
 /**
@@ -257,14 +205,11 @@ public:
   FrontierMLB(const FrontierMLB&) = delete;
   FrontierMLB& operator=(const FrontierMLB&) = delete;
 
-  FrontierMLB(FrontierMLB&& other) noexcept : _queue(other._queue), _bitmap(other._bitmap), _list_valid(other._list_valid) {
+  FrontierMLB(FrontierMLB&& other) noexcept : _queue(other._queue), _bitmap(other._bitmap) {
     other._bitmap = DeviceFrontier(other._bitmap.getNumElems());
     for (size_t i = 0; i < Levels; i++) { other._bitmap.setData(i, nullptr); }
     other._bitmap.setOffsets(nullptr);
     other._bitmap.setOffsetsSize(nullptr);
-    other._bitmap.setVertexList({});
-    other._bitmap.setTracking(false);
-    other._list_valid = false;
   }
 
   FrontierMLB& operator=(FrontierMLB&&) = delete;
@@ -282,14 +227,6 @@ public:
     auto* offsets_size = _bitmap.getOffsetsSize();
     memory::detail::releaseUSM(offsets_size, _queue);
     _bitmap.setOffsetsSize(offsets_size);
-
-    auto list = _bitmap.getVertexList();
-    if (list.isAllocated()) {
-      auto* items = list.getItems();
-      auto* count = list.getCount();
-      memory::detail::releaseUSM(items, _queue);
-      memory::detail::releaseUSM(count, _queue);
-    }
   }
 
   size_t getBitmapSize() const { return _bitmap.getBitmapSize(); }
@@ -405,7 +342,6 @@ public:
 
   /// @brief Adds the elements of `other` to this frontier (union). Blocking.
   void merge(const FrontierMLB<T>& other) {
-    _list_valid = false; // the merged elements are not in the vertex list
     // Every level is combined so that the upper levels keep marking all words that may hold elements.
     for (uint level = 0; level < Levels; level++) {
       auto e = _queue.submit([&](sycl::handler& cgh) {
@@ -457,7 +393,6 @@ public:
 
   /// @brief Restores a state returned by saveState() on a frontier of the same size. Blocking.
   void loadState(const sygraph::frontier::detail::BitmapState<Levels, bitmap_type>& state) {
-    _list_valid = false;
 #pragma unroll
     for (size_t i = 0; i < Levels; i++) {
       assert(state.size[i] == _bitmap.getBitmapSize(i));
@@ -469,170 +404,20 @@ public:
     _queue.wait();
   }
 
-  /**
-   * @brief Removes every element. Blocking.
-   *
-   * Equivalent to `clearAsync().wait()`.
-   */
-  void clear() { clearAsync().wait(); }
-
-  /**
-   * @brief Removes every element without waiting for completion.
-   *
-   * When the vertex list is current (see isVertexListCurrent()), only the words holding listed elements are reset, so
-   * the cost is proportional to the frontier instead of to the graph; the kernel falls back to resetting every word when
-   * that is cheaper or when the list overflowed. Otherwise every level is reset.
-   *
-   * On an out-of-order queue, wait for the returned event before the next command that reads or writes this frontier.
-   *
-   * @return An event that completes when the frontier is empty.
-   */
-  sygraph::Event clearAsync() {
-    auto bitmap = this->getDeviceFrontier();
-    auto list = bitmap.getVertexList();
-
-    if (isVertexListCurrent()) {
-      const size_t local_size = sygraph::config::getWorkGroupSize(_queue);
-      const size_t global_size = local_size * sygraph::detail::device::getNumComputeUnits(_queue);
-      size_t total_words = 0;
-      for (size_t i = 0; i < Levels; i++) { total_words += bitmap.getBitmapSize(i); }
-      const uint32_t range = bitmap.getBitmapRange();
-
-      auto e = _queue.submit([&](sycl::handler& cgh) {
-        cgh.parallel_for(sycl::nd_range<1>{global_size, local_size}, [=](sycl::nd_item<1> item) {
-          const size_t gid = item.get_global_linear_id();
-          const uint32_t listed = list.rawSize();
-          // Every work-item reads the same counter, so they all take the same branch.
-          if (listed > list.getCapacity() || static_cast<size_t>(listed) * Levels > total_words) {
-            for (uint16_t level = 0; level < Levels; level++) {
-              bitmap_type* data = bitmap.getData(level);
-              for (size_t i = gid; i < bitmap.getBitmapSize(level); i += global_size) { data[i] = static_cast<bitmap_type>(0); }
-            }
-          } else {
-            for (size_t i = gid; i < listed; i += global_size) {
-              // Every element covered by these words is listed, so the whole word can be reset on every level.
-              size_t idx = static_cast<size_t>(list[static_cast<uint32_t>(i)]);
-              for (uint16_t level = 0; level < Levels; level++) {
-                idx /= range;
-                sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> word(bitmap.getData(level)[idx]);
-                word.store(static_cast<bitmap_type>(0));
-              }
-            }
-          }
-        });
-      });
-#ifdef ENABLE_PROFILING
-      sygraph::Profiler::addEvent(e, "clearFrontierSparse");
-#endif
-      // Reset the counter only after every work-group has read it.
-      auto reset_e = _queue.submit([&](sycl::handler& cgh) {
-        cgh.depends_on(e);
-        cgh.fill(list.getCount(), static_cast<uint32_t>(0), 1);
-      });
-      return reset_e;
-    }
-
-    std::vector<sycl::event> events;
+  /// @brief Removes every element. Blocking.
+  void clear() {
+    sycl::event e;
     for (size_t i = 0; i < Levels; i++) {
-      auto e = _queue.fill(_bitmap.getData(i), static_cast<bitmap_type>(0), _bitmap.getBitmapSize(i));
+      e = _queue.fill(_bitmap.getData(i), static_cast<bitmap_type>(0), _bitmap.getBitmapSize(i));
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "clearFrontierLevel_" + std::to_string(i));
 #endif
-      events.push_back(e);
     }
-    events.push_back(_queue.fill(_bitmap.getOffsetsSize(), static_cast<uint32_t>(0), 1));
-    if (list.isAllocated()) { events.push_back(_queue.fill(list.getCount(), static_cast<uint32_t>(0), 1)); }
-    // An empty list is exact: with tracking on, it stays current from here.
-    _list_valid = true;
-    return joinEvents(events);
-  }
-
-  /**
-   * @brief Makes insert() append every new element to the vertex list.
-   *
-   * While tracking is on, the vertex list holds every element of the frontier (and, after remove(), possibly some that
-   * were removed), so operators can map work-items to elements directly and clearAsync() resets only the listed words.
-   * Inserting through merge() or loadState() makes the list stale until the next clear() or buildVertexList().
-   *
-   * Allocates the list on first use (4 bytes per element of the frontier's range).
-   */
-  void setTracking(bool tracking) {
-    ensureVertexList();
-    if (tracking && !_bitmap.isTracking()) { _list_valid = false; }
-    _bitmap.setTracking(tracking);
-  }
-
-  /// @brief Whether insert() appends new elements to the vertex list.
-  bool isTracking() const { return _bitmap.isTracking(); }
-
-  /// @brief Whether the vertex list holds every element, so operators can use it without rebuilding it.
-  bool isVertexListCurrent() const { return _bitmap.isTracking() && _list_valid; }
-
-  /**
-   * @brief Returns the number of listed elements: one 4-byte read instead of a scan of the bitmap. Blocking.
-   *
-   * Requires a current vertex list (isVertexListCurrent()). It is the exact size while only insertions happened since
-   * the list was built or the frontier cleared; elements removed afterwards are still counted. Where that holds (e.g. a
-   * push loop of advances), `listedCount() == 0` replaces empty() at a fraction of its cost on large graphs.
-   *
-   * @throws std::logic_error if the vertex list is not current.
-   */
-  size_t listedCount() const {
-    if (!isVertexListCurrent()) { throw std::logic_error("FrontierMLB::listedCount: the vertex list is not current"); }
-    uint32_t count = 0;
-    _queue.copy(_bitmap.getVertexList().getCount(), &count, 1).wait_and_throw();
-    return static_cast<size_t>(count);
-  }
-
-  /**
-   * @brief Rebuilds the vertex list from the bitmap. Non-blocking.
-   *
-   * Lists every element once, in no particular order. Allocates the list on first use.
-   *
-   * @return An event that completes when the list is built.
-   */
-  sycl::event buildVertexList() const {
-    ensureVertexList();
-    auto bitmap = this->getDeviceFrontier();
-    auto list = bitmap.getVertexList();
-    const size_t local_size = sygraph::config::getWorkGroupSize(_queue);
-    const size_t global_size = local_size * sygraph::detail::device::getNumComputeUnits(_queue);
-
-    auto reset_e = _queue.fill(list.getCount(), static_cast<uint32_t>(0), 1);
-    auto active_e = computeActiveFrontier();
-    auto e = _queue.submit([&](sycl::handler& cgh) {
-      cgh.depends_on({reset_e, active_e});
-      cgh.parallel_for(sycl::nd_range<1>{global_size, local_size}, [=](sycl::nd_item<1> item) {
-        const uint32_t words = *bitmap.getOffsetsSize();
-        const uint32_t range = bitmap.getBitmapRange();
-        for (size_t i = item.get_global_linear_id(); i < words; i += global_size) {
-          const uint32_t word = static_cast<uint32_t>(bitmap.getOffsets()[i]);
-          bitmap_type bits = bitmap.getData(0)[word];
-          const uint32_t count = static_cast<uint32_t>(sycl::popcount(bits));
-          if (count == 0) { continue; }
-          // One atomic per word, then the word's elements fill the reserved slots.
-          uint32_t slot = list.reserve(count);
-          while (bits != 0) {
-            const uint32_t bit = static_cast<uint32_t>(sycl::ctz(bits));
-            list.write(slot++, static_cast<T>(word * range + bit));
-            bits &= static_cast<bitmap_type>(bits - 1);
-          }
-        }
-      });
-    });
+    e = _queue.fill(_bitmap.getOffsetsSize(), static_cast<uint32_t>(0), 1);
 #ifdef ENABLE_PROFILING
-    sygraph::Profiler::addEvent(e, "buildVertexList");
+    sygraph::Profiler::addEvent(e, "clearFrontierOffsets");
 #endif
-    _list_valid = true;
-    return e;
-  }
-
-  /**
-   * @brief Returns an event after which the vertex list holds every element: rebuilds it unless it is current.
-   */
-  sycl::event prepareVertexList() const {
-    if (isVertexListCurrent()) { return {}; }
-    return buildVertexList();
+    _queue.wait();
   }
 
   /// @brief Returns the device view, for use inside kernels.
@@ -705,34 +490,11 @@ public:
     return e;
   }
 
-  static void swap(FrontierMLB<T>& a, FrontierMLB<T>& b) {
-    std::swap(a._bitmap, b._bitmap);
-    std::swap(a._list_valid, b._list_valid);
-  }
+  static void swap(FrontierMLB<T>& a, FrontierMLB<T>& b) { std::swap(a._bitmap, b._bitmap); }
 
 protected:
   sycl::queue& _queue;    ///< The SYCL queue used for memory allocation.
   DeviceFrontier _bitmap; ///< The bitmap.
-  /// Host-side: whether the vertex list was complete when last known. Meaningful only while tracking is on.
-  mutable bool _list_valid = false;
-
-  /// @brief Allocates the vertex list on first use.
-  void ensureVertexList() const {
-    if (_bitmap.getVertexList().isAllocated()) { return; }
-    const size_t capacity = _bitmap.getNumElems();
-    T* items = sygraph::memory::detail::memoryAlloc<T, memory::space::device>(capacity, _queue);
-    uint32_t* count = sygraph::memory::detail::memoryAlloc<uint32_t, memory::space::device>(1, _queue);
-    _queue.fill(count, static_cast<uint32_t>(0), 1).wait();
-    const_cast<DeviceFrontier&>(_bitmap).setVertexList(WorkListDevice<T>(items, count, static_cast<uint32_t>(capacity)));
-  }
-
-  /// @brief Returns one event that completes after all `events`.
-  sycl::event joinEvents(const std::vector<sycl::event>& events) const {
-    return _queue.submit([&](sycl::handler& cgh) {
-      cgh.depends_on(events);
-      cgh.single_task([]() {});
-    });
-  }
 };
 
 

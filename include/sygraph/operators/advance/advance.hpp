@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <type_traits>
 #include <sycl/sycl.hpp>
 
 #include <sygraph/frontier/frontier.hpp>
@@ -118,11 +119,13 @@ template<sygraph::operators::direction Direction,
          typename LambdaT>
 sygraph::Event dispatch(GraphT& graph, InFrontierT& in, OutFrontierT& out, LambdaT&& functor, frontier::size::frontier_size_t expected_size) {
   using sygraph::operators::load_balancer;
+  static_assert(OutView != frontier::frontier_view::vertex || frontier::ElementFrontierDevice<std::remove_cvref_t<decltype(out.getDeviceFrontier())>>,
+                "The output frontier's device view must provide insert(v) and check(v).");
   constexpr bool vertex_list_push = !sygraph::operators::is_pull<Direction>() && InView == frontier::frontier_view::vertex
                                     && VertexListFrontier<InFrontierT>;
 
   if constexpr (Lb == load_balancer::workitem_mapped || Lb == load_balancer::subgroup_mapped) {
-    static_assert(vertex_list_push, "workitem_mapped and subgroup_mapped support push advances over an MLB vertex frontier only.");
+    static_assert(vertex_list_push, "workitem_mapped and subgroup_mapped support push advances over a sparse frontier only.");
     if constexpr (Lb == load_balancer::workitem_mapped) {
       return workitem_mapped::launch<InView, OutView>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
     } else {
@@ -131,6 +134,7 @@ sygraph::Event dispatch(GraphT& graph, InFrontierT& in, OutFrontierT& out, Lambd
   } else if constexpr (Lb == load_balancer::workgroup_mapped) {
     return workgroup_mapped::launchBitmapKernel<InView, OutView, Direction, T>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
   } else if constexpr (Lb == load_balancer::bucketing) {
+    static_assert(!VertexListFrontier<InFrontierT>, "bucketing does not support sparse input frontiers.");
     return bucketing::launchBitmapKernel<InView, OutView, Direction, T>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
   } else if constexpr (Lb == load_balancer::automatic) {
     if constexpr (vertex_list_push) {
@@ -175,7 +179,9 @@ sygraph::Event dispatch(GraphT& graph, InFrontierT& in, OutFrontierT& out, Lambd
  * @tparam GraphT The type of the graph.
  * @tparam LambdaT The type of the functor to apply to each element in the frontier.
  * @tparam T The type of the elements in the frontier.
- * @tparam FrontierType The type of the frontier.
+ * @tparam InType The input frontier's implementation.
+ * @tparam OutType The output frontier's implementation. It may differ from `InType`: e.g. a push advance can read a
+ *                 `sparse` frontier and write into an `mlb` one.
  *
  * @param graph The graph to process.
  * @param in The input frontier.
@@ -196,10 +202,11 @@ template<sygraph::operators::direction Direction,
          typename GraphT,
          typename LambdaT,
          typename T,
-         frontier::frontier_type FrontierType>
+         frontier::frontier_type InType,
+         frontier::frontier_type OutType>
 sygraph::Event frontier(GraphT& graph,
-                        sygraph::frontier::Frontier<T, FrontierType>& in,
-                        sygraph::frontier::Frontier<T, FrontierType>& out,
+                        sygraph::frontier::Frontier<T, InType>& in,
+                        sygraph::frontier::Frontier<T, OutType>& out,
                         LambdaT&& functor,
                         frontier::size::frontier_size_t expected_size = sygraph::frontier::size::fetch_from_memory) {
   return detail::dispatch<Direction, Lb, InView, OutView, T>(graph, in, out, std::forward<LambdaT>(functor), expected_size);
@@ -216,10 +223,11 @@ template<sygraph::operators::load_balancer Lb,
          typename GraphT,
          typename LambdaT,
          typename T,
-         frontier::frontier_type FrontierType>
+         frontier::frontier_type InType,
+         frontier::frontier_type OutType>
 sygraph::Event frontier(GraphT& graph,
-                        sygraph::frontier::Frontier<T, FrontierType>& in,
-                        sygraph::frontier::Frontier<T, FrontierType>& out,
+                        sygraph::frontier::Frontier<T, InType>& in,
+                        sygraph::frontier::Frontier<T, OutType>& out,
                         LambdaT&& functor,
                         frontier::size::frontier_size_t expected_size = sygraph::frontier::size::fetch_from_memory) {
   return detail::dispatch<sygraph::operators::direction::push, Lb, InView, OutView, T>(
