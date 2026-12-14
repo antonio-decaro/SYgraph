@@ -18,11 +18,11 @@
 
 /**
  * @file transfer.hpp
- * @brief Element transfers between frontiers of any two types, e.g. from a sparse frontier into an MLB one and back.
+ * @brief Union and difference of frontiers of any two types, e.g. a sparse frontier into an MLB one and back.
  *
- * Each function walks the elements of `src` in one kernel and calls the device `insert` (or `remove`) of `dst` on each:
- * a sparse source walks its list, a bitmap-based source (mlb, bitmap) walks its level-0 words. For two frontiers of
- * the same bitmap type, `dst.merge(src)` is faster, as it combines whole words.
+ * Between two frontiers of the same bitmap type (mlb, bitmap), merge() uses the frontier's own word-level merge.
+ * Otherwise each function walks the elements of `src` in one kernel and calls the device `insert` (or `remove`) of
+ * `dst` on each: a sparse source walks its list, a bitmap-based source its level-0 words.
  */
 
 namespace sygraph {
@@ -67,14 +67,22 @@ sygraph::Event forEachElement(sycl::queue& q, const Frontier<T, SrcType>& src, F
 } // namespace detail
 
 /**
- * @brief Inserts every element of `src` into `dst` (`dst ∪= src`). Non-blocking.
+ * @brief Inserts every element of `src` into `dst` (`dst ∪= src`), for any two frontier types.
  *
- * `src` is not modified. Both frontiers must cover the same element range.
+ * `src` is not modified. Both frontiers must cover the same element range. Wait for the returned event before using
+ * `dst` (the mlb-to-mlb merge has already completed when it returns).
  */
 template<typename T, frontier_type DstType, frontier_type SrcType>
-sygraph::Event insertAll(sycl::queue& q, Frontier<T, DstType>& dst, const Frontier<T, SrcType>& src) {
-  auto dst_dev = dst.getDeviceFrontier();
-  return detail::forEachElement(q, src, [=](T v) { dst_dev.insert(v); });
+sygraph::Event merge(sycl::queue& q, Frontier<T, DstType>& dst, const Frontier<T, SrcType>& src) {
+  if constexpr (DstType == SrcType && DstType == frontier_type::mlb) {
+    dst.merge(src); // word-level, blocking
+    return {};
+  } else if constexpr (DstType == SrcType && DstType == frontier_type::bitmap) {
+    return dst.merge(src); // word-level
+  } else {
+    auto dst_dev = dst.getDeviceFrontier();
+    return detail::forEachElement(q, src, [=](T v) { dst_dev.insert(v); });
+  }
 }
 
 /**

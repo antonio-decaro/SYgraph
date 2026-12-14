@@ -11,7 +11,7 @@ using sygraph::tests::bitsWhere;
 using sygraph::tests::insertWhere;
 using sygraph::tests::readBits;
 
-// insertAll then removeAll from a `SrcType` frontier into a `DstType` one, against the expected sets.
+// merge then removeAll from a `SrcType` frontier into a `DstType` one, against the expected sets.
 template<frontier_type SrcType, frontier_type DstType>
 void testPair(sycl::queue& q, size_t n) {
   auto src_pattern = [=](size_t i) { return i % 7 == 0 || i == n - 1; };
@@ -22,7 +22,7 @@ void testPair(sycl::queue& q, size_t n) {
   insertWhere(q, src, src_pattern);
   insertWhere(q, dst, dst_pattern);
 
-  sygraph::frontier::insertAll(q, dst, src).waitAndThrow();
+  sygraph::frontier::merge(q, dst, src).waitAndThrow();
   assert(readBits(q, dst) == bitsWhere(n, [=](size_t i) { return src_pattern(i) || dst_pattern(i); }));
   assert(readBits(q, src) == bitsWhere(n, src_pattern)); // the source is not modified
 
@@ -46,5 +46,6 @@ int main() {
     testPair<frontier_type::sparse, frontier_type::sparse>(q, n);
     testPair<frontier_type::bitmap, frontier_type::sparse>(q, n);
     testPair<frontier_type::sparse, frontier_type::bitmap>(q, n);
+    testPair<frontier_type::bitmap, frontier_type::bitmap>(q, n);
   }
 }
