@@ -8,6 +8,7 @@
 |--------|------|---------|-------------|
 | `SYGRAPH_BITMAP_SIZE` | Integer | `32` | Frontier bitmap word size in bits: `32` or `64`. Defines `BITMAP_SIZE`. |
 | `SYGRAPH_ENABLE_PROFILING` | Boolean | `OFF` | Records operator kernel events for `sygraph::Profiler`. Defines `ENABLE_PROFILING`. |
+| `SYGRAPH_ENABLE_COUNTERS` | Boolean | `OFF` | Counts the work of every work-item in the advance kernels for `sygraph::Counters` (slows them down). Defines `SYGRAPH_ENABLE_COUNTERS`. |
 | `SYGRAPH_ENABLE_PREFETCH` | Boolean | `OFF` | Prefetches `shared` USM allocations to the device when they are made. Defines `ENABLE_PREFETCH`. |
 | `SYGRAPH_BUILD_EXAMPLES` | Boolean | `OFF` | Builds the command-line examples into `build/bin`. |
 | `SYGRAPH_BUILD_TESTS` | Boolean | `OFF` | Builds the test suite; run it with `ctest --test-dir build/tests`. |
@@ -15,7 +16,7 @@
 | `GRAPH_LOCATION` | String | `device` | Examples only: memory space of the graph, `host`, `device` or `shared`. |
 | `ARCH` | String | empty | Examples and tests only: ahead-of-time target passed to `-fsycl-targets`, e.g. `nvidia_gpu_sm_80`, `spir64`, `amd_gpu_gfx90a`. |
 
-The three `SYGRAPH_*` library options become `INTERFACE` compile definitions of the `sygraph` target. Every target
+The four `SYGRAPH_*` library options become `INTERFACE` compile definitions of the `sygraph` target. Every target
 that links `sygraph` gets them. Without CMake, define them yourself (e.g. `-DBITMAP_SIZE=32`).
 
 ## Tuning for the device
@@ -130,3 +131,25 @@ cmake --build build --target doc
 
 If Doxygen is not installed, the build downloads a pinned Doxygen release on Linux x86-64 hosts. The pages are
 written in Markdown under `docs/pages/`, and the API reference is generated from the comments in `include/`.
+
+## Work counters
+
+Build with `-DSYGRAPH_ENABLE_COUNTERS=ON` to see how the work of an advance is spread over the device. The
+`workgroup_mapped` and `subgroup_mapped` advances then count, for every work-item, the frontier vertices it owns, the
+edges it processes, its inserts into the output frontier, its device-scope atomics (an estimate for direct inserts: none
+when the bit is already set) and its local-memory atomics and flushes when inserts are staged. Without the option the
+counting calls compile to nothing.
+
+BFS records the counters of every level. Other code records them after waiting for the advance:
+
+```cpp
+auto e = sygraph::operators::advance::frontier<...>(G, in, out, functor);
+e.waitAndThrow();
+sygraph::Counters::record("advance", iter);   // per work-group totals, per sub-group and work-item quantiles
+...
+sygraph::Counters::writeJson("counters.json");
+sygraph::Counters::clear();                   // before the queue is destroyed
+```
+
+The BFS example writes them with `--counters <file>`. `--frontier mlb|sparse` and `--no-staging`
+(`sygraph::config::setInsertStaging(false)`) select the variants to compare.

@@ -14,6 +14,7 @@
 #include <sygraph/operators/advance/insert_stage.hpp>
 #include <sygraph/operators/config.hpp>
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/counters.hpp>
 
 namespace sygraph {
 namespace operators {
@@ -131,6 +132,7 @@ struct WorkgroupMappedBitmapKernel {
       const vertex_t assigned_vertex = static_cast<vertex_t>(context.getAssignedElement(state));
       const bool vertex_active = context.check(state, assigned_vertex);
       const uint32_t degree = vertex_active ? static_cast<uint32_t>(graph_dev.getDegree(assigned_vertex)) : 0U;
+      if (vertex_active) { counters.add(item, counter::vertices); }
 
       vertices[lid] = vertex_active ? assigned_vertex : no_vertex;
       start_edges[lid] = vertex_active ? graph_dev.getFirstEdge(assigned_vertex) : edge_t{0};
@@ -159,18 +161,19 @@ struct WorkgroupMappedBitmapKernel {
 
         const auto weight = graph_dev.getEdgeWeight(edge);
         const auto neighbor = graph_dev.getDestinationVertex(edge);
+        counters.add(item, counter::edges);
         processEdge(state, source, neighbor, edge, weight, slot);
       }
 
       sycl::group_barrier(wgroup);
       if constexpr (can_stage) {
-        if (staged && stage.shouldFlush()) { stage.flush(item, context.out_dev_frontier); }
+        if (staged && stage.shouldFlush()) { stage.flush(item, context.out_dev_frontier, counters); }
       }
       context.completeIteration(state);
     }
 
     if constexpr (can_stage) {
-      if (staged) { stage.flush(item, context.out_dev_frontier); }
+      if (staged) { stage.flush(item, context.out_dev_frontier, counters); }
     }
   }
 
@@ -183,6 +186,7 @@ struct WorkgroupMappedBitmapKernel {
   const sycl::local_accessor<uint32_t, 1> source_done;
   const stage_t stage;
   const bool staged; ///< Whether inserts go through `stage` (its table fits in local memory).
+  const CounterDevice counters; ///< Work counters; a no-op unless SYGRAPH_ENABLE_COUNTERS is defined.
   const LambdaT functor;
 
   SYCL_EXTERNAL inline bool shouldShortCircuitSlot(const uint32_t slot) const {
@@ -203,20 +207,34 @@ struct WorkgroupMappedBitmapKernel {
                                         const uint32_t slot) const {
     if (!context.isValidNeighbor(state, neighbor)) { return false; }
     if (!functor(source, neighbor, edge, weight)) { return false; }
-    if constexpr (can_stage) {
-      if (staged) {
-        stage.insert(context.out_dev_frontier, static_cast<uint32_t>(neighbor));
-      } else {
-        context.insert(state, source, neighbor);
-      }
-    } else {
-      context.insert(state, source, neighbor);
-    }
+    insertNeighbor(state, source, neighbor);
     if constexpr (sygraph::operators::is_short_circuit<Direction>()) {
       sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> slot_done(source_done[slot]);
       slot_done.store(1);
     }
     return true;
+  }
+
+  /// Inserts the result of a successful functor call: through the stage when staging, directly otherwise.
+  SYCL_EXTERNAL inline void insertNeighbor(const AdvanceContextState& state, const vertex_t source, const vertex_t neighbor) const {
+    if constexpr (OutFW != sygraph::frontier::frontier_view::vertex) {
+      return;
+    } else {
+      counters.add(state.item, counter::inserts);
+      if constexpr (can_stage) {
+        if (staged) {
+          stage.insert(context.out_dev_frontier, static_cast<uint32_t>(neighbor), state.item, counters);
+          return;
+        }
+      }
+      if constexpr (sygraph::counters_enabled) {
+        // Estimate the device atomics of a direct insert: none if the bit is already set (the insert reads it first),
+        // else one fetch-or on the bitmap word, plus one on the list counter when a sparse frontier lists the vertex.
+        const vertex_t target = sygraph::operators::is_pull<Direction>() ? source : neighbor;
+        if (!context.out_dev_frontier.check(target)) { counters.add(state.item, counter::global_atomics, StageableFrontier<out_frontier_dev_t> ? 2U : 1U); }
+      }
+      context.insert(state, source, neighbor);
+    }
   }
 };
 
@@ -245,14 +263,17 @@ sygraph::Event launchBitmapKernel(GraphT& graph, const InFrontierT& in, const Ou
       launch.num_nodes, launch.in_dev_frontier, launch.out_dev_frontier};
   using bitmap_kernel_t = WorkgroupMappedBitmapKernel<InFW, OutFW, Direction, element_t, decltype(context), graph_dev_t, LambdaT>;
 
-  // Stage the inserts when the output frontier is sparse and the table fits in local memory next to the kernel's own.
+  // Stage the inserts when staging is on, the output frontier is sparse and the table fits in local memory next to the
+  // kernel's own.
   bool staged = false;
   if constexpr (bitmap_kernel_t::can_stage) {
     using stage_t = typename bitmap_kernel_t::stage_t;
     const size_t kernel_bytes = local_range[0] * (sizeof(vertex_t) + sizeof(edge_t) + 3 * sizeof(uint32_t));
     const size_t available = launch.q.get_device().template get_info<sycl::info::device::local_mem_size>();
-    staged = kernel_bytes + stage_t::local_bytes <= available;
+    staged = sygraph::config::getInsertStaging() && kernel_bytes + stage_t::local_bytes <= available;
   }
+
+  const CounterDevice counters = sygraph::detail::beginCounters(launch.q, global_range[0], local_range[0]);
 
   auto e = launch.q.submit([&](sycl::handler& cgh) {
     cgh.depends_on(dependency);
@@ -286,6 +307,7 @@ sygraph::Event launchBitmapKernel(GraphT& graph, const InFrontierT& in, const Ou
                                      source_done,
                                      stage,
                                      staged,
+                                     counters,
                                      std::forward<LambdaT>(functor)});
   });
   return {e};

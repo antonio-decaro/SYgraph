@@ -109,6 +109,15 @@ int main(int argc, char** argv) {
       ->check(CLI::IsMember({"push", "pull", "hybrid"}, CLI::ignore_case));
   app.add_option("--alpha", alpha, "Alpha parameter for hybrid BFS")->check(CLI::PositiveNumber);
   app.add_option("--beta", beta, "Beta parameter for hybrid BFS")->check(CLI::PositiveNumber);
+  std::string frontier_mode = "auto";
+  app.add_option("--frontier", frontier_mode, "Frontier type of push searches (auto|mlb|sparse)")
+      ->check(CLI::IsMember({"auto", "mlb", "sparse"}, CLI::ignore_case));
+  bool no_staging = false;
+  app.add_flag("--no-staging", no_staging, "Insert directly into sparse output frontiers instead of staging in local memory");
+#ifdef SYGRAPH_ENABLE_COUNTERS
+  std::string counters_path = "counters.json";
+  app.add_option("--counters", counters_path, "Where to write the per-iteration work counters (JSON)");
+#endif
   CLI11_PARSE(app, argc, argv);
   finalizeGraphOptions(opts, source_option);
   auto advance_direction = parseAdvanceDirection(advance_mode);
@@ -126,7 +135,10 @@ int main(int argc, char** argv) {
   printGraphInfo(G);
   size_t size = G.getVertexCount();
 
+  sygraph::config::setInsertStaging(!no_staging);
   sygraph::algorithms::BFS bfs{G};
+  if (frontier_mode == "mlb") { bfs.setPushFrontier(sygraph::algorithms::bfs_frontier::mlb); }
+  if (frontier_mode == "sparse") { bfs.setPushFrontier(sygraph::algorithms::bfs_frontier::sparse); }
   if (opts.random_source) { opts.source = getRandomSource(size); }
   type_t bfs_source = static_cast<type_t>(opts.source);
   bfs.init(bfs_source);
@@ -139,6 +151,11 @@ int main(int argc, char** argv) {
   auto end_timer = std::chrono::high_resolution_clock::now();
 
   std::cerr << "[!] Done" << std::endl;
+#ifdef SYGRAPH_ENABLE_COUNTERS
+  sygraph::Counters::writeJson(counters_path);
+  sygraph::Counters::clear();
+  std::cerr << "[*] Counters written to " << counters_path << std::endl;
+#endif
 
   std::cerr << "Iterations: " << details.iterations << std::endl;
   if (advance_direction == sygraph::algorithms::bfs_direction::hybrid) {

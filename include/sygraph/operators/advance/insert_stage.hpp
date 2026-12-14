@@ -8,6 +8,8 @@
 
 #include <sycl/sycl.hpp>
 
+#include <sygraph/utils/counters.hpp>
+
 namespace sygraph {
 namespace operators {
 namespace advance {
@@ -76,7 +78,7 @@ public:
   }
 
   /// @brief Stages `vertex` for insertion into `out`. Any work-item, any time.
-  SYCL_EXTERNAL inline void insert(const OutFrontierDevT& out, uint32_t vertex) const {
+  SYCL_EXTERNAL inline void insert(const OutFrontierDevT& out, uint32_t vertex, const sycl::nd_item<1>& item, const CounterDevice& counters) const {
     const uint32_t range = out.getBitmapRange();
     const uint32_t word = vertex / range;
     const bitmap_type bit = static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (vertex % range));
@@ -85,21 +87,26 @@ public:
     for (uint32_t probe = 0; probe < max_probes; probe++) {
       sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group, sycl::access::address_space::local_space> key(_keys[h]);
       uint32_t expected = empty_key;
+      counters.add(item, counter::local_atomics);
       if (key.compare_exchange_strong(expected, word)) {
         // This work-item claimed the slot for `word`.
         sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group, sycl::access::address_space::local_space> used(_used[0]);
         used.fetch_add(1U);
+        counters.add(item, counter::local_atomics);
         expected = word;
       }
       if (expected == word) {
         sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::work_group, sycl::access::address_space::local_space> mask(_masks[h]);
         mask.fetch_or(bit);
+        counters.add(item, counter::local_atomics);
         return;
       }
       h = (h + 1) & (capacity - 1);
     }
     // No free slot nearby: insert directly (lists the vertex if it is new).
-    out.insert(vertex);
+    const bool present = sygraph::counters_enabled && out.check(vertex);
+    const bool inserted = out.insert(vertex);
+    if (!present) { counters.add(item, counter::global_atomics, inserted ? 2U : 1U); }
   }
 
   /// @brief Whether the table is at least half full. Call after a group barrier, from every work-item of the group.
@@ -110,7 +117,7 @@ public:
    *
    * Does nothing (but synchronise the group) when the table is empty.
    */
-  SYCL_EXTERNAL inline void flush(const sycl::nd_item<1>& item, const OutFrontierDevT& out) const {
+  SYCL_EXTERNAL inline void flush(const sycl::nd_item<1>& item, const OutFrontierDevT& out, const CounterDevice& counters) const {
     const auto group = item.get_group();
     const uint32_t lid = static_cast<uint32_t>(item.get_local_linear_id());
     const uint32_t group_size = static_cast<uint32_t>(group.get_local_linear_range());
@@ -119,6 +126,7 @@ public:
 
     sycl::group_barrier(group); // every insert() of the group is done
     if (_used[0] == 0) { return; }
+    if (group.leader()) { counters.add(item, counter::flushes); }
 
     // Same trip count for every work-item, so the collectives below are reached uniformly.
     for (uint32_t chunk = 0; chunk < capacity; chunk += group_size) {
@@ -128,6 +136,7 @@ public:
       if (h < capacity && _keys[h] != empty_key) {
         word = _keys[h];
         new_bits = out.insertWord(word, _masks[h]); // one global atomic per distinct word
+        counters.add(item, counter::global_atomics);
         _keys[h] = empty_key;
         _masks[h] = 0;
       }
@@ -137,7 +146,10 @@ public:
       uint32_t offset = sycl::exclusive_scan_over_group(group, count, sycl::plus<uint32_t>());
       const uint32_t total = sycl::group_broadcast(group, offset + count, group_size - 1);
       uint32_t base = 0;
-      if (group.leader() && total > 0) { base = list.reserve(total); }
+      if (group.leader() && total > 0) {
+        base = list.reserve(total);
+        counters.add(item, counter::global_atomics);
+      }
       base = sycl::group_broadcast(group, base, 0);
 
       while (new_bits != 0) {

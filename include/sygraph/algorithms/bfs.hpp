@@ -14,6 +14,7 @@
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/for/for.hpp>
+#include <sygraph/utils/counters.hpp>
 #ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
 #endif
@@ -41,6 +42,15 @@ enum class bfs_direction {
   push,   /**< Every level expands the out-edges of the frontier. */
   pull,   /**< Every level lets each unvisited vertex search its in-neighbours for a parent. */
   hybrid, /**< Direction-optimising: switches between push and pull with the `alpha` and `beta` heuristics. */
+};
+
+/**
+ * @brief Frontier type of a push BFS::run() (see BFS::setPushFrontier()).
+ */
+enum class bfs_frontier {
+  automatic, /**< `sparse` on graphs whose average degree is below `operators::automatic_degree_threshold`, `mlb` otherwise. */
+  mlb,       /**< Multi-level bitmap frontiers: per-level cost grows with the graph, cheap inserts. */
+  sparse,    /**< Sparse frontiers (bitmap plus element list): per-level cost grows with the frontier. */
 };
 
 /**
@@ -162,6 +172,12 @@ public:
   void reset() { _instance.reset(); }
 
   /**
+   * @brief Chooses the frontier type of push searches. Pull and hybrid searches always use `mlb` frontiers.
+   * @param frontier `automatic` (the default) picks by average degree.
+   */
+  void setPushFrontier(bfs_frontier frontier) { _push_frontier = frontier; }
+
+  /**
    * @brief Runs the BFS algorithm.
    *
    * Blocks until the search completes.
@@ -279,6 +295,9 @@ public:
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "advance");
 #endif
+#ifdef SYGRAPH_ENABLE_COUNTERS
+      sygraph::Counters::record(push ? "push" : "pull", iter);
+#endif
       if (hybrid) {
         const auto degrees = fetchFrontierDegrees(out_frontier);
         unexplored -= degrees.in;
@@ -362,12 +381,15 @@ public:
 private:
   GraphType& _g;
   std::unique_ptr<detail::BFSInstance<GraphType>> _instance;
+  bfs_frontier _push_frontier = bfs_frontier::automatic;
 
   /**
-   * Whether a push search should use sparse frontiers: on low-degree graphs (road networks, meshes), whose thousands of
-   * small levels are dominated by per-level costs that grow with the graph in the MLB frontier.
+   * Whether a push search should use sparse frontiers: if asked to, or automatically on low-degree graphs (road
+   * networks, meshes), whose thousands of small levels are dominated by per-level costs that grow with the graph in
+   * the MLB frontier.
    */
   bool useSparseFrontier() const {
+    if (_push_frontier != bfs_frontier::automatic) { return _push_frontier == bfs_frontier::sparse; }
     const auto& G = _instance->G;
     const double average_degree = static_cast<double>(G.getEdgeCount()) / static_cast<double>(std::max<size_t>(1, G.getVertexCount()));
     return average_degree < sygraph::operators::automatic_degree_threshold;
@@ -412,6 +434,10 @@ private:
       if (wait_each) { e.waitAndThrow(); }
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "advance");
+#endif
+#ifdef SYGRAPH_ENABLE_COUNTERS
+      e.waitAndThrow();
+      sygraph::Counters::record("push", iter);
 #endif
       details.push_steps.insert(iter);
       sygraph::frontier::swap(in_frontier, out_frontier);

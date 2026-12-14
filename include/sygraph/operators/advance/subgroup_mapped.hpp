@@ -11,6 +11,7 @@
 #include <sygraph/operators/advance/common.hpp>
 #include <sygraph/operators/advance/workgroup_mapped.hpp>
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/counters.hpp>
 
 namespace sygraph {
 namespace operators {
@@ -45,6 +46,9 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
   using vertex_t = typename decltype(graph_dev)::vertex_t;
   using edge_t = typename decltype(graph_dev)::edge_t;
 
+  const CounterDevice counters = sygraph::detail::beginCounters(q, config.global[0], config.local[0]);
+  [[maybe_unused]] constexpr bool sparse_out = VertexListFrontier<OutFrontierT>;
+
   auto e = q.submit([&](sycl::handler& cgh) {
     cgh.depends_on(config.dependency);
     sycl::local_accessor<vertex_t, 1> vertices{config.local, cgh};
@@ -71,6 +75,7 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
         vertex_t vertex = i < listed ? static_cast<vertex_t>(list[static_cast<uint32_t>(i)]) : vertex_t{0};
         const bool active = i < listed && vertex < num_nodes;
         const uint32_t degree = active ? static_cast<uint32_t>(graph_dev.getDegree(vertex)) : 0U;
+        if (active) { counters.add(item, counter::vertices); }
         const uint32_t inclusive_end = sycl::inclusive_scan_over_group(sg, degree, sycl::plus<uint32_t>());
         const uint32_t total_edges = sycl::group_broadcast(sg, inclusive_end, sg_size - 1);
 
@@ -85,8 +90,16 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
           const edge_t edge = start_edges[base + slot] + static_cast<edge_t>(edge_rank - slot_begin);
           const vertex_t source = vertices[base + slot];
           const vertex_t neighbor = graph_dev.getDestinationVertex(edge);
+          counters.add(item, counter::edges);
           if (functor(source, neighbor, edge, graph_dev.getEdgeWeight(edge))) {
-            if constexpr (OutFW == sygraph::frontier::frontier_view::vertex) { out_dev.insert(neighbor); }
+            if constexpr (OutFW == sygraph::frontier::frontier_view::vertex) {
+              counters.add(item, counter::inserts);
+              // Estimated device atomics, as in workgroup_mapped: none if the bit is already set.
+              if constexpr (sygraph::counters_enabled) {
+                if (!out_dev.check(neighbor)) { counters.add(item, counter::global_atomics, sparse_out ? 2U : 1U); }
+              }
+              out_dev.insert(neighbor);
+            }
           }
         }
         sycl::group_barrier(sg);

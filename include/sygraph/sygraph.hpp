@@ -25,6 +25,7 @@
 // Include utils
 #include <sygraph/sycl/event.hpp>
 #include <sygraph/utils/config.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/memory.hpp>
 
 // Include operators

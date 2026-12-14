@@ -27,6 +27,11 @@ struct WorkGroupSetting {
   std::optional<sycl::device> checked_device; // last device `size` was validated against
 };
 
+inline bool& insertStagingSetting() {
+  static bool enabled = true;
+  return enabled;
+}
+
 inline WorkGroupSetting& workGroupSetting() {
   static WorkGroupSetting setting;
   return setting;
@@ -86,6 +91,18 @@ inline size_t getWorkGroupSize(const sycl::queue& q) {
   }
   return setting.size;
 }
+
+/**
+ * @brief Enables or disables the local-memory staging of inserts into sparse output frontiers (`workgroup_mapped`).
+ *
+ * On by default. Applies to every advance launched after the call. Turning it off makes each insert go directly to
+ * the output frontier, which is useful to measure what staging costs or saves.
+ * @note Not thread-safe: set it before launching work.
+ */
+inline void setInsertStaging(bool enabled) { detail::insertStagingSetting() = enabled; }
+
+/// @brief Returns whether `workgroup_mapped` stages its inserts into sparse output frontiers (see setInsertStaging()).
+inline bool getInsertStaging() { return detail::insertStagingSetting(); }
 
 } // namespace config
 } // namespace sygraph
