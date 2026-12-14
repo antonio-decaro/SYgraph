@@ -52,6 +52,17 @@ public:
     return true;
   }
 
+  /**
+   * @brief Sets the bits of `mask` in bitmap word `word` with one atomic, and returns the bits that were not set before.
+   *
+   * Does not list anything: the caller appends the elements of the returned bits itself (see
+   * operators::advance::detail::InsertStage).
+   */
+  SYCL_EXTERNAL inline bitmap_type insertWord(uint32_t word, bitmap_type mask) const {
+    sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(_data[word]);
+    return static_cast<bitmap_type>(mask & ~ref.fetch_or(mask));
+  }
+
   /// @brief Returns whether `idx` is in the frontier.
   SYCL_EXTERNAL inline bool check(T idx) const { return _data[idx / range] & (static_cast<bitmap_type>(1) << (idx % range)); }
 

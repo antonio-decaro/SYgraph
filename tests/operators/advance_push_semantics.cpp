@@ -175,4 +175,18 @@ int main() {
   const auto star_csr = sygraph::io::csr::fromMatrix<uint, uint, uint>(star);
   auto star_graph = sygraph::tests::buildGraph(q, star_csr);
   runGraph(q, star_graph, star_csr);
+
+  // A hub whose edges reach more bitmap words than the insert stage holds: the stage flushes and falls back to direct
+  // inserts within one tile.
+  constexpr uint hub_n = 100000;
+  std::vector<sygraph::tests::gen::Edge> hub_edges;
+  for (uint v = 1; v < hub_n; ++v) { hub_edges.push_back({0, v, 1}); }
+  for (uint v = 1; v + 1 < hub_n; v += 7) { hub_edges.push_back({v, v + 1, 1}); }
+  const auto hub_csr = sygraph::tests::gen::csrFromEdges(hub_n, std::move(hub_edges), /*directed=*/false);
+  auto hub_graph = sygraph::tests::buildGraph(q, hub_csr);
+  for (auto expected_size : {size::fetch_from_memory, size::infer_from_device}) {
+    runPush<load_balancer::workgroup_mapped, frontier_type::sparse>(q, hub_graph, hub_csr, [](size_t) { return true; }, expected_size);
+    runPush<load_balancer::workgroup_mapped, frontier_type::sparse>(q, hub_graph, hub_csr, [](size_t v) { return v % 3 == 0; }, expected_size);
+    runPush<load_balancer::workgroup_mapped, frontier_type::mlb, frontier_type::sparse>(q, hub_graph, hub_csr, [](size_t v) { return v % 3 == 0; }, expected_size);
+  }
 }

@@ -5,10 +5,13 @@
 #pragma once
 
 #include <limits>
+#include <type_traits>
+#include <utility>
 
 #include <sycl/sycl.hpp>
 
 #include <sygraph/operators/advance/common.hpp>
+#include <sygraph/operators/advance/insert_stage.hpp>
 #include <sygraph/operators/config.hpp>
 #include <sygraph/sycl/event.hpp>
 
@@ -103,6 +106,11 @@ template<sygraph::frontier::frontier_view InFW,
 struct WorkgroupMappedBitmapKernel {
   using vertex_t = typename GraphDevT::vertex_t;
   using edge_t = typename GraphDevT::edge_t;
+  using out_frontier_dev_t = std::remove_cvref_t<decltype(std::declval<ContextT>().out_dev_frontier)>;
+  /// Whether this kernel can stage its inserts in local memory (push into a sparse vertex frontier, see InsertStage).
+  static constexpr bool can_stage = OutFW == sygraph::frontier::frontier_view::vertex && !sygraph::operators::is_pull<Direction>()
+                                    && StageableFrontier<out_frontier_dev_t>;
+  using stage_t = std::conditional_t<can_stage, InsertStage<out_frontier_dev_t>, NoInsertStage>;
   /// Marks a slot whose vertex is not in the frontier.
   static constexpr vertex_t no_vertex = std::numeric_limits<vertex_t>::max();
 
@@ -115,6 +123,9 @@ struct WorkgroupMappedBitmapKernel {
     const size_t wgroup_size = wgroup.get_local_range(0);
 
     auto state = context.init(item);
+    if constexpr (can_stage) {
+      if (staged) { stage.reset(item); }
+    }
 
     while (context.needToProcess(state)) {
       const vertex_t assigned_vertex = static_cast<vertex_t>(context.getAssignedElement(state));
@@ -152,7 +163,14 @@ struct WorkgroupMappedBitmapKernel {
       }
 
       sycl::group_barrier(wgroup);
+      if constexpr (can_stage) {
+        if (staged && stage.shouldFlush()) { stage.flush(item, context.out_dev_frontier); }
+      }
       context.completeIteration(state);
+    }
+
+    if constexpr (can_stage) {
+      if (staged) { stage.flush(item, context.out_dev_frontier); }
     }
   }
 
@@ -163,6 +181,8 @@ struct WorkgroupMappedBitmapKernel {
   const sycl::local_accessor<uint32_t, 1> scan_begins;
   const sycl::local_accessor<uint32_t, 1> scan_ends;
   const sycl::local_accessor<uint32_t, 1> source_done;
+  const stage_t stage;
+  const bool staged; ///< Whether inserts go through `stage` (its table fits in local memory).
   const LambdaT functor;
 
   SYCL_EXTERNAL inline bool shouldShortCircuitSlot(const uint32_t slot) const {
@@ -183,7 +203,15 @@ struct WorkgroupMappedBitmapKernel {
                                         const uint32_t slot) const {
     if (!context.isValidNeighbor(state, neighbor)) { return false; }
     if (!functor(source, neighbor, edge, weight)) { return false; }
-    context.insert(state, source, neighbor);
+    if constexpr (can_stage) {
+      if (staged) {
+        stage.insert(context.out_dev_frontier, static_cast<uint32_t>(neighbor));
+      } else {
+        context.insert(state, source, neighbor);
+      }
+    } else {
+      context.insert(state, source, neighbor);
+    }
     if constexpr (sygraph::operators::is_short_circuit<Direction>()) {
       sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> slot_done(source_done[slot]);
       slot_done.store(1);
@@ -217,6 +245,15 @@ sygraph::Event launchBitmapKernel(GraphT& graph, const InFrontierT& in, const Ou
       launch.num_nodes, launch.in_dev_frontier, launch.out_dev_frontier};
   using bitmap_kernel_t = WorkgroupMappedBitmapKernel<InFW, OutFW, Direction, element_t, decltype(context), graph_dev_t, LambdaT>;
 
+  // Stage the inserts when the output frontier is sparse and the table fits in local memory next to the kernel's own.
+  bool staged = false;
+  if constexpr (bitmap_kernel_t::can_stage) {
+    using stage_t = typename bitmap_kernel_t::stage_t;
+    const size_t kernel_bytes = local_range[0] * (sizeof(vertex_t) + sizeof(edge_t) + 3 * sizeof(uint32_t));
+    const size_t available = launch.q.get_device().template get_info<sycl::info::device::local_mem_size>();
+    staged = kernel_bytes + stage_t::local_bytes <= available;
+  }
+
   auto e = launch.q.submit([&](sycl::handler& cgh) {
     cgh.depends_on(dependency);
     sycl::local_accessor<vertex_t, 1> vertices{local_range, cgh};
@@ -225,10 +262,31 @@ sygraph::Event launchBitmapKernel(GraphT& graph, const InFrontierT& in, const Ou
     sycl::local_accessor<uint32_t, 1> scan_ends{local_range, cgh};
     sycl::local_accessor<uint32_t, 1> source_done{local_range, cgh};
 
+    auto stage = [&]() {
+      if constexpr (bitmap_kernel_t::can_stage) {
+        using stage_t = typename bitmap_kernel_t::stage_t;
+        // An unused stage still needs accessors: give it one element each.
+        const sycl::range<1> slots{staged ? stage_t::capacity : 1};
+        return stage_t{sycl::local_accessor<uint32_t, 1>{slots, cgh},
+                       sycl::local_accessor<typename stage_t::bitmap_type, 1>{slots, cgh},
+                       sycl::local_accessor<uint32_t, 1>{sycl::range<1>{1}, cgh}};
+      } else {
+        return NoInsertStage{};
+      }
+    }();
+
     // Unnamed kernel: its type includes the user functor, so every instantiation gets a distinct name.
-    cgh.parallel_for(
-        sycl::nd_range<1>{global_range, local_range},
-        bitmap_kernel_t{context, launch.graph_dev, vertices, start_edges, scan_begins, scan_ends, source_done, std::forward<LambdaT>(functor)});
+    cgh.parallel_for(sycl::nd_range<1>{global_range, local_range},
+                     bitmap_kernel_t{context,
+                                     launch.graph_dev,
+                                     vertices,
+                                     start_edges,
+                                     scan_begins,
+                                     scan_ends,
+                                     source_done,
+                                     stage,
+                                     staged,
+                                     std::forward<LambdaT>(functor)});
   });
   return {e};
 }

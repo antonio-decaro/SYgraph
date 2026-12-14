@@ -69,6 +69,13 @@ ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, f
 | `frontier::size::reuse_active_list` | Like `fetch_from_memory`, but skips rebuilding the input frontier's list of active words. Push only, `mlb` only. |
 | a positive integer | Use this global size. |
 
+When the **output** frontier is `sparse`, `workgroup_mapped` stages the inserts of each work-group in local memory, in
+a small hash table keyed by bitmap word, and writes them back in bulk: one atomic per distinct bitmap word, and one
+atomic on the list counter per chunk of entries, the new vertices being written as one contiguous block of the list.
+Inserts that find the table full go directly to the frontier. Staged vertices become visible in the output frontier
+when the work-group flushes them (when its table is half full, and at the end of the kernel), so a functor must not
+read the output frontier during the advance.
+
 Before it launches, the advance rebuilds the `mlb` input frontier's list of active words with
 `computeActiveFrontier()` (see @ref frontiers). Another operator that reads the same frontier, such as
 `compute::reduce`, rebuilds the same list. When such an operator ran on the frontier and nothing was inserted into it
