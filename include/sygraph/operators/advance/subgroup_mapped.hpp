@@ -72,7 +72,9 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
         const bool active = i < listed && vertex < num_nodes;
         const uint32_t degree = active ? static_cast<uint32_t>(graph_dev.getDegree(vertex)) : 0U;
         const uint32_t inclusive_end = sycl::inclusive_scan_over_group(sg, degree, sycl::plus<uint32_t>());
-        const uint32_t total_edges = sycl::group_broadcast(sg, inclusive_end, sg_size - 1);
+        // A reduction rather than a broadcast of the last lane's scan: the OpenCL CPU device can run this kernel with
+        // sub-groups of one work-item, where group_broadcast returned 0.
+        const uint32_t total_edges = sycl::reduce_over_group(sg, degree, sycl::plus<uint32_t>());
 
         vertices[base + sg_lid] = vertex;
         start_edges[base + sg_lid] = active ? graph_dev.getFirstEdge(vertex) : edge_t{0};
