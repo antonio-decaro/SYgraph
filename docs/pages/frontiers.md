@@ -73,6 +73,16 @@ Frontier types can be mixed where an operator only inserts into its output: e.g.
 frontier and write into an `mlb` one. The device views of all frontier types satisfy
 `sygraph::frontier::ElementFrontierDevice` (`insert(v)` and `check(v)`).
 
+To move elements between frontiers of any two types without an operator, use `frontier/transfer.hpp`:
+
+```cpp
+sygraph::frontier::insertAll(q, mlb_frontier, sparse_frontier);  // mlb ∪= sparse
+sygraph::frontier::removeAll(q, mlb_frontier, sparse_frontier);  // mlb \= sparse (not into a sparse frontier)
+```
+
+Both run one kernel over the source's elements (its list for a sparse source, its level-0 words otherwise) and return
+an event. Between two frontiers of the same bitmap type, `merge()` is faster.
+
 ## Host-side API
 
 These methods are called from host code. Each one launches a small kernel and **blocks** until it finishes.

@@ -6,6 +6,7 @@ add_executable(mlb_frontier frontier/mlb_frontier.cpp)
 add_executable(mlb_semantics frontier/mlb_semantics.cpp)
 add_executable(mlb_active_frontier_large frontier/mlb_active_frontier_large.cpp)
 add_executable(sparse_frontier frontier/sparse_frontier.cpp)
+add_executable(frontier_transfer frontier/frontier_transfer.cpp)
 add_executable(bitmap_semantics frontier/bitmap_semantics.cpp)
 add_executable(csr formats/csr.cpp)
 add_executable(coo2csr_weighted formats/coo2csr.cpp)
@@ -88,6 +89,12 @@ add_test(
 add_test(
   NAME sparse_frontier
   COMMAND sparse_frontier
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME frontier_transfer
+  COMMAND frontier_transfer
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
@@ -265,6 +272,7 @@ set_tests_properties(
   mlb_semantics
   mlb_active_frontier_large
   sparse_frontier
+  frontier_transfer
   bitmap_semantics
   test_csr_format
   coo2csr_weighted
