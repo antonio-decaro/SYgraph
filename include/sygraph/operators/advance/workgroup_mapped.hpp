@@ -45,7 +45,15 @@ struct WorkgroupMappedContext : AdvanceContextBase<IFW, OFW, Direction, InFronti
   using Base::Base;
 
   SYCL_EXTERNAL inline AdvanceContextState init(sycl::nd_item<1>& item) const {
-    if constexpr (IFW == sygraph::frontier::frontier_view::vertex) {
+    if constexpr (IFW == sygraph::frontier::frontier_view::vertex && requires { this->in_dev_frontier.getVertexList(); }) {
+      // Sparse frontier: one work-item per listed element.
+      return {
+          item.get_group_linear_id(),
+          static_cast<uint16_t>(item.get_local_range(0)),
+          this->in_dev_frontier.getVertexList().size(),
+          item,
+      };
+    } else if constexpr (IFW == sygraph::frontier::frontier_view::vertex) {
       return {
           item.get_group_linear_id(),
           static_cast<uint16_t>(item.get_local_range(0) / this->in_dev_frontier.getBitmapRange()),
@@ -65,7 +73,11 @@ struct WorkgroupMappedContext : AdvanceContextBase<IFW, OFW, Direction, InFronti
   }
 
   SYCL_EXTERNAL inline size_t getAssignedElement(const AdvanceContextState& state) const {
-    if constexpr (IFW == sygraph::frontier::frontier_view::vertex) {
+    if constexpr (IFW == sygraph::frontier::frontier_view::vertex && requires { this->in_dev_frontier.getVertexList(); }) {
+      const uint32_t slot = static_cast<uint32_t>((state.group_offset * state.coarsening_factor) + state.item.get_local_linear_id());
+      if (slot >= state.offsets_size) { return this->limit; }
+      return static_cast<size_t>(this->in_dev_frontier.getVertexList()[slot]);
+    } else if constexpr (IFW == sygraph::frontier::frontier_view::vertex) {
       const uint16_t bitmap_range = this->in_dev_frontier.getBitmapRange();
       const uint32_t actual_id_offset = (state.group_offset * state.coarsening_factor) + (state.item.get_local_linear_id() / bitmap_range);
       if (actual_id_offset >= state.offsets_size) { return this->limit; }

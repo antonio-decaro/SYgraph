@@ -4,6 +4,9 @@
  */
 #pragma once
 
+#include <algorithm>
+#include <concepts>
+#include <stdexcept>
 #include <type_traits>
 
 #include <sycl/sycl.hpp>
@@ -15,6 +18,9 @@
 #include <sygraph/utils/device.hpp>
 #include <sygraph/utils/kernel.hpp>
 #include <sygraph/utils/types.hpp>
+#ifdef ENABLE_PROFILING
+#include <sygraph/utils/profiler.hpp>
+#endif
 
 namespace sygraph {
 namespace operators {
@@ -94,6 +100,42 @@ struct AdvanceLaunchSetup {
   sygraph::detail::kernel::LaunchConfig launch_config;
 };
 
+/// @brief Whether `FrontierT` keeps a list of its elements (the sparse frontier), which push advances read directly.
+template<typename FrontierT>
+concept VertexListFrontier = requires(const FrontierT& f) { f.getDeviceFrontier().getVertexList(); };
+
+/**
+ * @brief Launch configuration of an advance that reads the input frontier's vertex list.
+ *
+ * One work-item per listed vertex. With `infer_from_device`, the grid covers the device once and the work-groups loop
+ * over the list, whose length they read on the device, so no host synchronisation is needed.
+ */
+template<typename InFrontierT>
+inline sygraph::detail::kernel::LaunchConfig buildVertexListLaunchConfig(const InFrontierT& in, int expected_size, sycl::queue& q) {
+  sygraph::detail::kernel::LaunchConfig config{};
+  config.local = {sygraph::config::getWorkGroupSize(q)};
+
+  size_t requested_global = 0;
+  if (expected_size > 0) {
+    requested_global = static_cast<size_t>(expected_size);
+  } else if (expected_size == frontier::size::infer_from_device) {
+    requested_global = config.local[0] * sygraph::detail::device::getNumComputeUnits(q);
+  } else if (expected_size == frontier::size::fetch_from_memory || expected_size == frontier::size::reuse_active_list) {
+    const auto& list = in.getDeviceFrontier().getVertexList();
+    uint32_t listed = 0;
+    auto copy_e = q.copy(list.getCount(), &listed, 1);
+    copy_e.wait();
+#ifdef ENABLE_PROFILING
+    sygraph::Profiler::addEvent(copy_e, "frontier_size_fetch");
+#endif
+    requested_global = std::min(listed, list.getCapacity());
+  } else {
+    throw std::runtime_error("Invalid expected_size value");
+  }
+  config.global = {sygraph::detail::kernel::ensureLocalMultiple(requested_global, config.local[0])};
+  return config;
+}
+
 template<sygraph::frontier::frontier_view InFW, typename GraphT, typename InFrontierT>
 inline sygraph::detail::kernel::LaunchConfig
 buildAdvanceLaunchConfig(GraphT& graph, const InFrontierT& in, bool pull_advance, int expected_size, size_t coarsening_factor, sycl::queue& q) {
@@ -164,7 +206,14 @@ inline auto prepareAdvanceLaunch(GraphT& graph, const InFrontierT& in, const Out
 
   const size_t coarsening_factor = sygraph::config::getWorkGroupSize(q) / sygraph::detail::device::getSubgroupSize(q);
   const bool pull_advance = sygraph::operators::is_pull<Direction>();
-  auto launch_config = buildAdvanceLaunchConfig<InFW>(graph, in, pull_advance, expected_size, coarsening_factor, q);
+  // A push advance over a sparse frontier reads its element list: one work-item per element.
+  auto launch_config = [&]() {
+    if constexpr (InFW == sygraph::frontier::frontier_view::vertex && VertexListFrontier<InFrontierT>) {
+      return buildVertexListLaunchConfig(in, expected_size, q);
+    } else {
+      return buildAdvanceLaunchConfig<InFW>(graph, in, pull_advance, expected_size, coarsening_factor, q);
+    }
+  }();
 
   return AdvanceLaunchSetup<decltype(graph_dev), decltype(in_dev_frontier), decltype(out_dev_frontier)>{
       q, graph.getVertexCount(), in_dev_frontier, out_dev_frontier, graph_dev, coarsening_factor, launch_config};

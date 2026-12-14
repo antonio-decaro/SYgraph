@@ -4,64 +4,67 @@
  */
 #pragma once
 
-#include <memory>
 #include <sycl/sycl.hpp>
 
+#include <sygraph/frontier/frontier_settings.hpp>
 #include <sygraph/graph/graph.hpp>
-#include <sygraph/operators/config.hpp>
-#include <sygraph/utils/types.hpp>
+#include <sygraph/operators/advance/common.hpp>
+#include <sygraph/sycl/event.hpp>
 
 namespace sygraph {
 namespace operators {
-
 namespace advance {
-
 namespace detail {
-
 namespace workitem_mapped {
 
+/**
+ * @brief Push advance in which each work-item visits every out-edge of one vertex of the input frontier's vertex list.
+ *
+ * The simplest mapping: no scans and no barriers, but a high-degree vertex keeps one work-item busy for all its edges,
+ * so it only suits graphs whose degrees are small and even.
+ */
+template<sygraph::frontier::frontier_view InFW,
+         sygraph::frontier::frontier_view OutFW,
+         graph::detail::GraphConcept GraphT,
+         typename InFrontierT,
+         typename OutFrontierT,
+         typename LambdaT>
+sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& out, LambdaT&& functor, int expected_size) {
+  static_assert(InFW == sygraph::frontier::frontier_view::vertex, "workitem_mapped advance requires a vertex input frontier.");
+  static_assert(VertexListFrontier<InFrontierT>, "workitem_mapped advance requires a sparse input frontier.");
 
-template<graph::detail::GraphConcept GraphT, typename T, typename LambdaT>
-sygraph::Event frontier(GraphT& graph,
-                        const sygraph::frontier::Frontier<T, sygraph::frontier::frontier_type::bitmap>& in,
-                        const sygraph::frontier::Frontier<T, sygraph::frontier::frontier_type::bitmap>& out,
-                        LambdaT&& functor) {
   sycl::queue& q = graph.getQueue();
+  const auto config = buildVertexListLaunchConfig(in, expected_size, q);
+  auto graph_dev = graph.getDeviceGraph();
+  auto in_dev = in.getDeviceFrontier();
+  auto out_dev = out.getDeviceFrontier();
+  const size_t num_nodes = graph.getVertexCount();
 
-  size_t active_elements_size = types::detail::MAX_ACTIVE_ELEMS_SIZE; // TODO change this
-  T* active_elements;
-  if (!in.selfAllocated()) { active_elements = memory::detail::memoryAlloc<T, memory::space::shared>(active_elements_size, q); }
-  in.getActiveElements(active_elements, active_elements_size);
+  using vertex_t = typename decltype(graph_dev)::vertex_t;
+  using edge_t = typename decltype(graph_dev)::edge_t;
 
-  sygraph::Event ret{q.submit([&](sycl::handler& cgh) {
-    auto in_dev_frontier = in.getDeviceFrontier();
-    auto out_dev_frontier = out.getDeviceFrontier();
-    auto graph_dev = graph.getDeviceGraph();
-    sycl::stream os(1024, 256, cgh);
-
-    cgh.parallel_for<class vertex_workitem_advance_kernel>(sycl::range<1>(active_elements_size), [=](sycl::id<1> idx) {
-      auto element = active_elements[idx];
-      auto start = graph_dev.begin(element);
-      auto end = graph_dev.end(element);
-
-      // each work item takes care of all the neighbors of the vertex he is responsible for
-      for (auto i = start; i != end; ++i) {
-        auto edge = i.getIndex();
-        auto weight = graph_dev.getEdgeWeight(edge);
-        auto neighbor = *i;
-        if (functor(element, neighbor, edge, weight)) {
-          bool val = out_dev_frontier.insert(neighbor);
-          if (!val) { os << "Error inserting " << neighbor << sycl::endl; }
+  auto e = q.submit([&](sycl::handler& cgh) {
+    cgh.depends_on(config.dependency);
+    cgh.parallel_for(sycl::nd_range<1>{config.global, config.local}, [=, functor = std::forward<LambdaT>(functor)](sycl::nd_item<1> item) {
+      const auto& list = in_dev.getVertexList();
+      const uint32_t listed = list.size();
+      const size_t stride = item.get_global_range(0);
+      for (size_t i = item.get_global_linear_id(); i < listed; i += stride) {
+        const vertex_t vertex = static_cast<vertex_t>(list[static_cast<uint32_t>(i)]);
+        if (vertex >= num_nodes) { continue; }
+        const edge_t first = graph_dev.getFirstEdge(vertex);
+        const edge_t last = first + static_cast<edge_t>(graph_dev.getDegree(vertex));
+        for (edge_t edge = first; edge < last; ++edge) {
+          const vertex_t neighbor = graph_dev.getDestinationVertex(edge);
+          if (functor(vertex, neighbor, edge, graph_dev.getEdgeWeight(edge))) {
+            if constexpr (OutFW == sygraph::frontier::frontier_view::vertex) { out_dev.insert(neighbor); }
+          }
         }
       }
     });
-  })};
-
-  if (!in.selfAllocated()) { sycl::free(active_elements, q); }
-  return ret;
+  });
+  return {e};
 }
-
-// TODO implement also the graph version
 
 } // namespace workitem_mapped
 } // namespace detail

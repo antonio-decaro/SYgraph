@@ -58,6 +58,11 @@ the current level, so the sources that pull accepts are the same as with the cur
 reached at earlier levels are skipped. The heuristic keeps `unexplored` as a running total, updated with the degrees
 of each level's new vertices, instead of recomputing it over the whole graph.
 
+When the graph's average degree is below 8, as in road networks, the `push` search runs on `sparse` frontiers (see
+@ref frontiers) with the `automatic` load balancer, so each level costs time proportional to its size. Other graphs
+use `mlb` frontiers. Create the queue with `sycl::property::queue::in_order()`, as the examples do: the sparse search
+then waits only for the loop condition at each level (about 25% faster on road networks than an out-of-order queue).
+
 Hybrid mode does well on low-diameter, scale-free graphs, where a few middle levels cover most of the graph. On
 high-diameter graphs such as road networks, pull rarely pays off: use `push`. The `bfs` example uses `alpha = 15` and
 `beta = 24` by default. For directed graphs, build the graph with `props.directed = true` so that pull can traverse

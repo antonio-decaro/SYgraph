@@ -5,6 +5,8 @@ add_executable(bitmap_frontier frontier/bitmap_frontier.cpp)
 add_executable(mlb_frontier frontier/mlb_frontier.cpp)
 add_executable(mlb_semantics frontier/mlb_semantics.cpp)
 add_executable(mlb_active_frontier_large frontier/mlb_active_frontier_large.cpp)
+add_executable(sparse_frontier frontier/sparse_frontier.cpp)
+add_executable(set_operations frontier/set_operations.cpp)
 add_executable(bitmap_semantics frontier/bitmap_semantics.cpp)
 add_executable(csr formats/csr.cpp)
 add_executable(coo2csr_weighted formats/coo2csr.cpp)
@@ -51,7 +53,13 @@ get_filename_component(SYGRAPH_TEST_COMPILER_DIR "${CMAKE_CXX_COMPILER}" DIRECTO
 get_filename_component(SYGRAPH_TEST_ONEAPI_ROOT "${SYGRAPH_TEST_COMPILER_DIR}/.." ABSOLUTE)
 set(SYGRAPH_TEST_ENV "")
 if (EXISTS "${SYGRAPH_TEST_ONEAPI_ROOT}/lib")
-  list(APPEND SYGRAPH_TEST_ENV "LD_LIBRARY_PATH=${SYGRAPH_TEST_ONEAPI_ROOT}/lib")
+  # Prepend to the configure-time library path instead of replacing it: the runtime also needs the other libraries on
+  # it (with the compiler's folder alone, SYCL binaries crash at startup on some systems).
+  set(SYGRAPH_TEST_LD_PATH "${SYGRAPH_TEST_ONEAPI_ROOT}/lib")
+  if (DEFINED ENV{LD_LIBRARY_PATH} AND NOT "$ENV{LD_LIBRARY_PATH}" STREQUAL "")
+    string(APPEND SYGRAPH_TEST_LD_PATH ":$ENV{LD_LIBRARY_PATH}")
+  endif()
+  list(APPEND SYGRAPH_TEST_ENV "LD_LIBRARY_PATH=${SYGRAPH_TEST_LD_PATH}")
 endif()
 
 add_test(
@@ -75,6 +83,18 @@ add_test(
 add_test(
   NAME mlb_active_frontier_large
   COMMAND mlb_active_frontier_large
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME sparse_frontier
+  COMMAND sparse_frontier
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
+  NAME set_operations
+  COMMAND set_operations
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
@@ -251,6 +271,8 @@ set_tests_properties(
   test_mlb_frontier
   mlb_semantics
   mlb_active_frontier_large
+  sparse_frontier
+  set_operations
   bitmap_semantics
   test_csr_format
   coo2csr_weighted

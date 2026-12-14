@@ -392,6 +392,21 @@ public:
     _queue.fill(_bitmap._offsets_size, 0, 1).wait();
   }
 
+  /**
+   * @brief Removes the elements of `other` from this frontier (difference). Non-blocking.
+   * @return The event associated with the operation.
+   */
+  sygraph::Event subtract(const FrontierBitmap<T>& other) {
+    return _queue.submit([&](sycl::handler& cgh) {
+      auto bitmap = this->getDeviceFrontier();
+      auto other_bitmap = other.getDeviceFrontier();
+      cgh.parallel_for(sycl::range<1>(bitmap.getBitmapSize()), [=](sycl::id<1> idx) { bitmap.getData()[idx] &= ~other_bitmap.getData()[idx]; });
+    });
+  }
+
+  /// @brief The queue the frontier was created with.
+  sycl::queue& getQueue() const { return _queue; }
+
   const BitmapDevice<T, bitmap_type>& getDeviceFrontier() const { return _bitmap; }
 
   size_t computeActiveFrontier() const {

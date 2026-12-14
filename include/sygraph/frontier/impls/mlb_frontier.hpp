@@ -340,9 +340,10 @@ public:
     return size_acc[0];
   }
 
-  /// @brief Adds the elements of `other` to this frontier (union). Blocking.
-  void merge(const FrontierMLB<T>& other) {
+  /// @brief Adds the elements of `other` to this frontier (union). Non-blocking.
+  sygraph::Event merge(const FrontierMLB<T>& other) {
     // Every level is combined so that the upper levels keep marking all words that may hold elements.
+    std::vector<sycl::event> events;
     for (uint level = 0; level < Levels; level++) {
       auto e = _queue.submit([&](sycl::handler& cgh) {
         auto* data = this->getDeviceFrontier().getData(level);
@@ -353,13 +354,15 @@ public:
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "mergeFrontier");
 #endif
+      events.push_back(e);
     }
-    _queue.wait();
+    return joinEvents(events);
   }
 
-  /// @brief Keeps only the elements also in `other` (intersection). Blocking.
-  void intersect(const FrontierMLB<T>& other) {
+  /// @brief Keeps only the elements also in `other` (intersection). Non-blocking.
+  sygraph::Event intersect(const FrontierMLB<T>& other) {
     // Every level is combined so that the upper levels keep marking all words that may hold elements.
+    std::vector<sycl::event> events;
     for (uint level = 0; level < Levels; level++) {
       auto e = _queue.submit([&](sycl::handler& cgh) {
         auto* data = this->getDeviceFrontier().getData(level);
@@ -370,9 +373,27 @@ public:
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "intersectFrontier");
 #endif
+      events.push_back(e);
     }
-    _queue.wait();
+    return joinEvents(events);
   }
+
+  /// @brief Removes the elements of `other` from this frontier (difference). Non-blocking.
+  sygraph::Event subtract(const FrontierMLB<T>& other) {
+    // Level 0 only: the upper levels may then mark words that became empty, as after remove().
+    auto e = _queue.submit([&](sycl::handler& cgh) {
+      auto* data = this->getDeviceFrontier().getData(0);
+      auto* other_data = other.getDeviceFrontier().getData(0);
+      cgh.parallel_for(sycl::range<1>(_bitmap.getBitmapSize(0)), [=](sycl::id<1> idx) { data[idx] &= ~other_data[idx]; });
+    });
+#ifdef ENABLE_PROFILING
+    sygraph::Profiler::addEvent(e, "subtractFrontier");
+#endif
+    return {e};
+  }
+
+  /// @brief The queue the frontier was created with.
+  sycl::queue& getQueue() const { return _queue; }
 
   /// @brief Copies every bitmap level to host memory, for loadState(). Blocking.
   sygraph::frontier::detail::BitmapState<Levels, bitmap_type> saveState() {
@@ -491,6 +512,16 @@ public:
   }
 
   static void swap(FrontierMLB<T>& a, FrontierMLB<T>& b) { std::swap(a._bitmap, b._bitmap); }
+
+private:
+  /// @brief Returns one event that completes after all `events`.
+  sygraph::Event joinEvents(const std::vector<sycl::event>& events) const {
+    return {_queue.submit([&](sycl::handler& cgh) {
+      cgh.depends_on(events);
+      cgh.single_task([]() {});
+    })};
+  }
+
 
 protected:
   sycl::queue& _queue;    ///< The SYCL queue used for memory allocation.

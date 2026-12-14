@@ -64,7 +64,7 @@ int main() {
 
   // execute on a frontier filled by merge.
   auto merged = make();
-  merged.merge(f);
+  merged.merge(f).waitAndThrow();
   expectVisitedOnce(executeCounts(q, graph, merged), pattern_bits);
 
   // reduce honours the reduction operator; the accumulator's initial value takes part in the reduction.

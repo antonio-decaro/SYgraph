@@ -25,6 +25,18 @@ constexpr sygraph::memory::space graph_location = sygraph::memory::space::shared
 #error "Invalid GRAPH_LOCATION value. Must be 0 (host), 1 (device), or 2 (shared)."
 #endif
 
+/// @brief Creates the GPU queue used by the examples.
+///
+/// The queue is in-order: SYgraph skips the per-command waits it needs on out-of-order queues, which matters on graphs
+/// with many small levels (road networks).
+inline sycl::queue makeQueue() {
+#ifdef ENABLE_PROFILING
+  return sycl::queue{sycl::gpu_selector_v, {sycl::property::queue::in_order(), sycl::property::queue::enable_profiling()}};
+#else
+  return sycl::queue{sycl::gpu_selector_v, sycl::property::queue::in_order()};
+#endif
+}
+
 struct GraphOptions {
   bool print_output = false;
   bool validate = false;

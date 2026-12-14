@@ -10,6 +10,7 @@
 
 // Include Frontier
 #include <sygraph/frontier/frontier.hpp>
+#include <sygraph/frontier/set_operations.hpp>
 #include <sygraph/frontier/frontier_settings.hpp>
 
 // Inlcude Graphs
