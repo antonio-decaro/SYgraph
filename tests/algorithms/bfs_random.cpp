@@ -44,6 +44,19 @@ void runAll(sycl::queue& q, GraphT& graph, const csr_t& csr, std::initializer_li
       assert(distances == expected);
       expectValidParents(csr, distances, bfs.getParents(), source);
     }
+    // Push searches whose frontier type changes from level to level, in every combination of switches.
+    using sygraph::algorithms::bfs_frontier;
+    constexpr auto m = bfs_frontier::mlb;
+    constexpr auto s = bfs_frontier::sparse;
+    for (const auto& schedule : {std::vector<bfs_frontier>{s, s, m, m, s}, std::vector<bfs_frontier>{m, s, m, s, m, s, m}, std::vector<bfs_frontier>{s}}) {
+      sygraph::algorithms::BFS bfs(graph);
+      bfs.setPushFrontierSchedule(schedule);
+      bfs.init(source);
+      bfs.run(bfs_direction::push);
+      const auto distances = bfs.getDistances();
+      assert(distances == expected);
+      expectValidParents(csr, distances, bfs.getParents(), source);
+    }
   }
 }
 

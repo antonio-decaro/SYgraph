@@ -20,6 +20,8 @@
 #endif
 #include <memory>
 #include <set>
+#include <type_traits>
+#include <vector>
 
 /**
  * @namespace sygraph
@@ -178,6 +180,16 @@ public:
   void setPushFrontier(bfs_frontier frontier) { _push_frontier = frontier; }
 
   /**
+   * @brief Fixes the frontier type of every level of push searches: level `i` reads a frontier of type `schedule[i]`
+   * (`mlb` or `sparse`; the last entry repeats). Overrides setPushFrontier(); an empty schedule turns it off.
+   *
+   * At a change of type the advance reads one type and writes the other directly, so switching costs nothing extra.
+   * Meant for experiments: e.g. sparse frontiers on the small first and last levels of a power-law graph and MLB
+   * frontiers on its large middle levels.
+   */
+  void setPushFrontierSchedule(std::vector<bfs_frontier> schedule) { _push_schedule = std::move(schedule); }
+
+  /**
    * @brief Runs the BFS algorithm.
    *
    * Blocks until the search completes.
@@ -194,6 +206,7 @@ public:
   BFSRunDetails run(bfs_direction direction = bfs_direction::push, float alpha = 1.0f, float beta = 1.0f) {
     BFSRunDetails details;
     if (!_instance) { throw std::runtime_error("BFS instance not initialized"); }
+    if (direction == bfs_direction::push && !_push_schedule.empty()) { return runScheduledPush(); }
     if (direction == bfs_direction::push && useSparseFrontier()) { return runSparsePush(); }
 
     auto& G = _instance->G;
@@ -382,6 +395,7 @@ private:
   GraphType& _g;
   std::unique_ptr<detail::BFSInstance<GraphType>> _instance;
   bfs_frontier _push_frontier = bfs_frontier::automatic;
+  std::vector<bfs_frontier> _push_schedule;
 
   /**
    * Whether a push search should use sparse frontiers: if asked to, or automatically on low-degree graphs (road
@@ -443,6 +457,94 @@ private:
       sygraph::frontier::swap(in_frontier, out_frontier);
       auto clear_e = out_frontier.clearAsync();
       if (wait_each) { clear_e.waitAndThrow(); }
+      iter++;
+    }
+
+#ifdef ENABLE_PROFILING
+    sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges());
+#endif
+    details.iterations = iter;
+    return details;
+  }
+
+  /**
+   * Push search whose frontier type follows `_push_schedule` level by level. It keeps an input and an output frontier
+   * of each type; level `i` advances from the input of its type into the output of level `i + 1`'s type, then clears
+   * its input and swaps the output in.
+   */
+  BFSRunDetails runScheduledPush() {
+    using sygraph::frontier::frontier_type;
+    using sygraph::frontier::frontier_view;
+    auto& G = _instance->G;
+    auto distances = _instance->distances;
+    auto parents = _instance->parents;
+    const size_t size = G.getVertexCount();
+    sycl::queue& queue = G.getQueue();
+    const bool wait_each = !queue.is_in_order();
+
+    auto sparse_in = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::sparse>(queue, G);
+    auto sparse_out = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::sparse>(queue, G);
+    auto mlb_in = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::mlb>(queue, G);
+    auto mlb_out = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::mlb>(queue, G);
+    auto sparseAt = [&](size_t level) { return _push_schedule[std::min(level, _push_schedule.size() - 1)] == bfs_frontier::sparse; };
+
+    BFSRunDetails details;
+    int iter = 0;
+    auto advance = [&](auto& in, auto& out) {
+      // A sparse input is read on the device (no size copy); an MLB input rebuilds and fetches its active words.
+      constexpr bool sparse_in_frontier = sygraph::operators::advance::detail::VertexListFrontier<std::remove_cvref_t<decltype(in)>>;
+      const auto expected_size = sparse_in_frontier ? sygraph::frontier::size::infer_from_device : sygraph::frontier::size::fetch_from_memory;
+      return sygraph::operators::advance::frontier<sygraph::operators::load_balancer::automatic, frontier_view::vertex, frontier_view::vertex>(
+          G,
+          in,
+          out,
+          [=](auto src, auto dst, auto edge, auto weight) -> bool {
+            if (distances[dst] == size + 1) {
+              distances[dst] = iter + 1;
+              parents[dst] = src;
+              return true;
+            }
+            return false;
+          },
+          expected_size);
+    };
+
+    bool sparse = sparseAt(0);
+    if (sparse) {
+      sparse_in.insert(_instance->source);
+    } else {
+      mlb_in.insert(_instance->source);
+    }
+    while (sparse ? !sparse_in.empty() : !mlb_in.empty()) {
+      const bool next_sparse = sparseAt(iter + 1);
+      sygraph::Event e;
+      if (sparse) {
+        e = next_sparse ? advance(sparse_in, sparse_out) : advance(sparse_in, mlb_out);
+      } else {
+        e = next_sparse ? advance(mlb_in, sparse_out) : advance(mlb_in, mlb_out);
+      }
+      if (wait_each) { e.waitAndThrow(); }
+#ifdef ENABLE_PROFILING
+      sygraph::Profiler::addEvent(e, "advance");
+#endif
+#ifdef SYGRAPH_ENABLE_COUNTERS
+      e.waitAndThrow();
+      sygraph::Counters::record(sparse ? "push_sparse" : "push_mlb", iter);
+#endif
+      details.push_steps.insert(iter);
+      // The input is spent: clear it, then the output becomes the next input.
+      if (sparse) {
+        auto clear_e = sparse_in.clearAsync();
+        if (wait_each) { clear_e.waitAndThrow(); }
+      } else {
+        mlb_in.clear();
+      }
+      if (next_sparse) {
+        sygraph::frontier::swap(sparse_in, sparse_out);
+      } else {
+        sygraph::frontier::swap(mlb_in, mlb_out);
+      }
+      sparse = next_sparse;
       iter++;
     }
 

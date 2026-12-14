@@ -112,6 +112,9 @@ int main(int argc, char** argv) {
   std::string frontier_mode = "auto";
   app.add_option("--frontier", frontier_mode, "Frontier type of push searches (auto|mlb|sparse)")
       ->check(CLI::IsMember({"auto", "mlb", "sparse"}, CLI::ignore_case));
+  std::string schedule;
+  app.add_option("--schedule", schedule, "Frontier type of each push level, one letter per level: m = mlb, s = sparse (the last repeats)")
+      ->check([](const std::string& v) { return v.find_first_not_of("ms") == std::string::npos ? std::string() : std::string("only m and s allowed"); });
   bool no_staging = false;
   app.add_flag("--no-staging", no_staging, "Insert directly into sparse output frontiers instead of staging in local memory");
 #ifdef SYGRAPH_ENABLE_COUNTERS
@@ -139,6 +142,11 @@ int main(int argc, char** argv) {
   sygraph::algorithms::BFS bfs{G};
   if (frontier_mode == "mlb") { bfs.setPushFrontier(sygraph::algorithms::bfs_frontier::mlb); }
   if (frontier_mode == "sparse") { bfs.setPushFrontier(sygraph::algorithms::bfs_frontier::sparse); }
+  if (!schedule.empty()) {
+    std::vector<sygraph::algorithms::bfs_frontier> levels;
+    for (char c : schedule) { levels.push_back(c == 's' ? sygraph::algorithms::bfs_frontier::sparse : sygraph::algorithms::bfs_frontier::mlb); }
+    bfs.setPushFrontierSchedule(levels);
+  }
   if (opts.random_source) { opts.source = getRandomSource(size); }
   type_t bfs_source = static_cast<type_t>(opts.source);
   bfs.init(bfs_source);
