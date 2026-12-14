@@ -99,7 +99,11 @@ sygraph::Event subtract(sycl::queue& q, Frontier<T, DstType>& dst, const Frontie
   if constexpr (DstType == SrcType) {
     auto src_dev = src.getDeviceFrontier();
     const size_t words = dst_dev.getBitmapSize();
-    return {q.parallel_for(sycl::range<1>{words}, [=](sycl::id<1> i) { dst_dev.getData()[i] &= ~src_dev.getData()[i]; })};
+    auto e = q.parallel_for(sycl::range<1>{words}, [=](sycl::id<1> i) { dst_dev.getData()[i] &= ~src_dev.getData()[i]; });
+#ifdef ENABLE_PROFILING
+    sygraph::Profiler::addEvent(e, "frontierSubtract");
+#endif
+    return {e};
   } else {
     return detail::forEachElement(q, src, [=](T v) { dst_dev.remove(v); });
   }
