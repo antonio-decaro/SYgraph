@@ -86,15 +86,23 @@ sygraph::Event merge(sycl::queue& q, Frontier<T, DstType>& dst, const Frontier<T
 }
 
 /**
- * @brief Removes every element of `src` from `dst` (`dst \= src`). Non-blocking.
+ * @brief Removes every element of `src` from `dst` (`dst \= src`), for any two frontier types except a sparse `dst`.
  *
- * `dst` must support removal (mlb, bitmap; not sparse). `src` is not modified.
+ * Between two frontiers of the same bitmap type (mlb, bitmap), clears `dst`'s level-0 words with `~src` one word at a
+ * time (in an MLB, the upper levels may then mark words that became empty, as after remove()). Otherwise walks the
+ * elements of `src` and calls `dst`'s device `remove` on each. `src` is not modified.
  */
 template<typename T, frontier_type DstType, frontier_type SrcType>
-sygraph::Event removeAll(sycl::queue& q, Frontier<T, DstType>& dst, const Frontier<T, SrcType>& src) {
-  static_assert(DstType != frontier_type::sparse, "removeAll: sparse frontiers do not support removal");
+sygraph::Event subtract(sycl::queue& q, Frontier<T, DstType>& dst, const Frontier<T, SrcType>& src) {
+  static_assert(DstType != frontier_type::sparse, "subtract: sparse frontiers do not support removal");
   auto dst_dev = dst.getDeviceFrontier();
-  return detail::forEachElement(q, src, [=](T v) { dst_dev.remove(v); });
+  if constexpr (DstType == SrcType) {
+    auto src_dev = src.getDeviceFrontier();
+    const size_t words = dst_dev.getBitmapSize();
+    return {q.parallel_for(sycl::range<1>{words}, [=](sycl::id<1> i) { dst_dev.getData()[i] &= ~src_dev.getData()[i]; })};
+  } else {
+    return detail::forEachElement(q, src, [=](T v) { dst_dev.remove(v); });
+  }
 }
 
 } // namespace frontier

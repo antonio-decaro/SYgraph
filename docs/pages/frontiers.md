@@ -77,12 +77,12 @@ To move elements between frontiers of any two types without an operator, use `fr
 
 ```cpp
 sygraph::frontier::merge(q, mlb_frontier, sparse_frontier);      // mlb ∪= sparse
-sygraph::frontier::removeAll(q, mlb_frontier, sparse_frontier);  // mlb \= sparse (not into a sparse frontier)
+sygraph::frontier::subtract(q, mlb_frontier, sparse_frontier);  // mlb \= sparse (not into a sparse frontier)
 ```
 
-`merge` dispatches on the two types: between two `mlb` (or two `bitmap`) frontiers it uses their word-level merge;
-otherwise, like `removeAll`, it runs one kernel over the source's elements (its list for a sparse source, its level-0
-words otherwise). Both return an event.
+Both dispatch on the two types: between two `mlb` (or two `bitmap`) frontiers they combine whole bitmap words;
+otherwise they run one kernel over the source's elements (its list for a sparse source, its level-0 words otherwise)
+and insert or remove each one. Both return an event.
 
 ## Host-side API
 
