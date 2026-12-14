@@ -73,20 +73,26 @@ Frontier types can be mixed where an operator only inserts into its output: e.g.
 frontier and write into an `mlb` one. The device views of all frontier types satisfy
 `sygraph::frontier::ElementFrontierDevice` (`insert(v)` and `check(v)`).
 
-To move elements between frontiers of any two types without an operator, use `frontier/transfer.hpp`:
+### Set operations
+
+`merge` (union), `intersect` and `subtract` (difference) exist as members, between two frontiers of the same type,
+and as free functions in `sygraph/frontier/set_operations.hpp`, between frontiers of any two types:
 
 ```cpp
-sygraph::frontier::merge(q, mlb_frontier, sparse_frontier);      // mlb ∪= sparse
-sygraph::frontier::subtract(q, mlb_frontier, sparse_frontier);  // mlb \= sparse (not into a sparse frontier)
+mlb_a.merge(mlb_b).wait();                                    // word-level, same type
+sygraph::frontier::merge(mlb_frontier, sparse_frontier);      // mlb ∪= sparse
+sygraph::frontier::intersect(mlb_frontier, sparse_frontier);  // mlb ∩= sparse
+sygraph::frontier::subtract(mlb_frontier, sparse_frontier);   // mlb \= sparse
 ```
 
-Both dispatch on the two types: between two `mlb` (or two `bitmap`) frontiers they combine whole bitmap words;
-otherwise they run one kernel over the source's elements (its list for a sparse source, its level-0 words otherwise)
-and insert or remove each one. Both return an event.
+All of them modify the first frontier, leave the second unchanged, **do not wait**, and return an event. The free
+functions call the member when both frontiers have the same type; otherwise one kernel walks the elements of a
+frontier (its list for a sparse frontier, its level-0 words otherwise). Sparse frontiers cannot remove elements, so
+they cannot be the destination of `intersect` or `subtract`.
 
 ## Host-side API
 
-These methods are called from host code. Each one launches a small kernel and **blocks** until it finishes.
+These methods are called from host code. Each one launches a small kernel; except where noted, it **blocks** until it finishes.
 
 | Method | Effect |
 |--------|--------|
@@ -96,8 +102,9 @@ These methods are called from host code. Each one launches a small kernel and **
 | `empty()` | Returns `true` if no element is active |
 | `size()` | Number of active elements (a population count) |
 | `clear()` | Deactivates every element |
-| `merge(other)` | Union: `this ∪= other` |
-| `intersect(other)` | Intersection: `this ∩= other` |
+| `merge(other)` | Union: `this ∪= other`. Non-blocking: returns an event |
+| `intersect(other)` | Intersection: `this ∩= other`. Non-blocking: returns an event |
+| `subtract(other)` | Difference: `this \= other`. Non-blocking: returns an event |
 | `saveState()` / `loadState(state)` | Snapshots the bitmap and restores it later (see below) |
 | `getDeviceFrontier()` | Returns the device view, for use inside kernels |
 | `getNumElems()` | Capacity of the frontier |

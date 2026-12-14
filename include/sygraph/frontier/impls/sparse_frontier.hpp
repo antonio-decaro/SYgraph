@@ -196,6 +196,25 @@ public:
     return {reset_e};
   }
 
+  /// @brief Adds the elements of `other` to this frontier (union): each new one is listed. Non-blocking.
+  sygraph::Event merge(const FrontierSparse& other) {
+    auto dev = _dev;
+    auto other_dev = other._dev;
+    const size_t local_size = sygraph::config::getWorkGroupSize(_queue);
+    const size_t global_size = local_size * sygraph::detail::device::getNumComputeUnits(_queue);
+    auto e = _queue.parallel_for(sycl::nd_range<1>{global_size, local_size}, [=](sycl::nd_item<1> item) {
+      const uint32_t listed = other_dev.getVertexList().size();
+      for (size_t i = item.get_global_linear_id(); i < listed; i += global_size) { dev.insert(other_dev.getVertexList()[static_cast<uint32_t>(i)]); }
+    });
+#ifdef ENABLE_PROFILING
+    sygraph::Profiler::addEvent(e, "mergeFrontier");
+#endif
+    return {e};
+  }
+
+  /// @brief The queue the frontier was created with.
+  sycl::queue& getQueue() const { return _queue; }
+
   /// @brief Exchanges the contents of two frontiers in constant time.
   static void swap(FrontierSparse& a, FrontierSparse& b) { std::swap(a._dev, b._dev); }
 

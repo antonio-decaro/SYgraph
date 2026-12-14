@@ -65,7 +65,8 @@ class frontier_impl_t<T, frontier_type::sparse> : public FrontierSparse<T> {
  * - `insert(v)`, `remove(v)`, `check(v)`: add, remove or test one element;
  * - `empty()`, `size()`: whether the frontier is empty, and its number of active elements;
  * - `clear()`: removes every element;
- * - `merge(other)`, `intersect(other)`: in-place union and intersection with another frontier;
+ * - `merge(other)`, `intersect(other)`, `subtract(other)`: in-place union, intersection and difference with a frontier
+ *   of the same type, without waiting (they return an event); for any two types, see set_operations.hpp;
  * - `saveState()`, `loadState(state)` (`mlb` only): snapshot of the bitmap to host memory, and restore;
  * - `getDeviceFrontier()`: the device view, whose `insert`, `remove`, `check` and `set` can be called from kernels.
  *
