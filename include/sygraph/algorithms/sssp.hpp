@@ -13,6 +13,7 @@
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/filter/filter.hpp>
 #include <sygraph/operators/for/for.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <vector>
 #ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
@@ -200,6 +201,7 @@ public:
 
                 return (distance_to_neighbor < recover_distance);
               });
+      sygraph::Counters::label("advance", iter);
       e1.wait();
 
       auto e2 = sygraph::operators::filter::external(G, out_frontier, in_frontier, [=](auto vertex) -> bool {

@@ -14,6 +14,7 @@
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/for/for.hpp>
+#include <sygraph/utils/counters.hpp>
 #ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
 #endif
@@ -275,6 +276,7 @@ public:
         e = pull_step();
         details.pull_steps.insert(iter);
       }
+      sygraph::Counters::label(push ? "push" : "pull", iter);
       e.waitAndThrow();
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "advance");
@@ -409,6 +411,7 @@ private:
             return false;
           },
           sygraph::frontier::size::infer_from_device);
+      sygraph::Counters::label("push", iter);
       if (wait_each) { e.waitAndThrow(); }
 #ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "advance");

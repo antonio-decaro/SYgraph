@@ -158,6 +158,7 @@ int main(int argc, char** argv) {
   }
 
   printProfilingOutput(opts);
+  clearProfilingOutput();
   std::cout << "Total Host Time: " << std::chrono::duration_cast<std::chrono::milliseconds>(end_timer - start_timer).count() << " ms" << std::endl;
   return 0;
 }

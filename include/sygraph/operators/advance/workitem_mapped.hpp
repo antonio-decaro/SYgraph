@@ -10,6 +10,7 @@
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/common.hpp>
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/counters.hpp>
 
 namespace sygraph {
 namespace operators {
@@ -43,6 +44,8 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
   using vertex_t = typename decltype(graph_dev)::vertex_t;
   using edge_t = typename decltype(graph_dev)::edge_t;
 
+  const CounterDevice counters = sygraph::Counters::begin(q, config.global[0], config.local[0], "advance::workitem_mapped");
+
   auto e = q.submit([&](sycl::handler& cgh) {
     cgh.depends_on(config.dependency);
     cgh.parallel_for(sycl::nd_range<1>{config.global, config.local}, [=, functor = std::forward<LambdaT>(functor)](sycl::nd_item<1> item) {
@@ -52,12 +55,17 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
       for (size_t i = item.get_global_linear_id(); i < listed; i += stride) {
         const vertex_t vertex = static_cast<vertex_t>(list[static_cast<uint32_t>(i)]);
         if (vertex >= num_nodes) { continue; }
+        counters.add(item, counter::vertices);
         const edge_t first = graph_dev.getFirstEdge(vertex);
         const edge_t last = first + static_cast<edge_t>(graph_dev.getDegree(vertex));
         for (edge_t edge = first; edge < last; ++edge) {
           const vertex_t neighbor = graph_dev.getDestinationVertex(edge);
+          counters.add(item, counter::edges);
           if (functor(vertex, neighbor, edge, graph_dev.getEdgeWeight(edge))) {
-            if constexpr (OutFW == sygraph::frontier::frontier_view::vertex) { out_dev.insert(neighbor); }
+            if constexpr (OutFW == sygraph::frontier::frontier_view::vertex) {
+              counters.addInsert(item, out_dev, neighbor);
+              out_dev.insert(neighbor);
+            }
           }
         }
       }

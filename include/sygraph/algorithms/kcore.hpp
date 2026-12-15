@@ -11,6 +11,7 @@
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/for/for.hpp>
+#include <sygraph/utils/counters.hpp>
 #ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
 #endif
@@ -267,6 +268,7 @@ sygraph::Profiler::addEvent(e, "compute");
         else {
           e = pull_step();
         }
+        sygraph::Counters::label(push ? "push" : "pull", iter);
         e.waitAndThrow();
 #ifdef ENABLE_PROFILING
 sygraph::Profiler::addEvent(e, "advance");

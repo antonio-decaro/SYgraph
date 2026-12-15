@@ -432,6 +432,7 @@ int main(int argc, char** argv) {
   if (opts.print_output) { printTopK(G, pr, top_k); }
 
   printProfilingOutput(opts);
+  clearProfilingOutput();
   std::cout << "Total Host Time: "
             << std::chrono::duration_cast<std::chrono::milliseconds>(
                    end_timer - start_timer).count()

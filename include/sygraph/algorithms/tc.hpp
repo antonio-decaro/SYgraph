@@ -12,6 +12,7 @@
 #include <memory>
 
 #include <sygraph/graph/graph.hpp>
+#include <sygraph/utils/counters.hpp>
 #ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
 #endif
@@ -130,6 +131,7 @@ public:
       if (local_triangles > 0) { sygraph::sync::atomicFetchAdd<uint32_t>(triangles + u, local_triangles); }
       return false;
     });
+    sygraph::Counters::label("tc", 0);
 
     e.wait();
 #ifdef ENABLE_PROFILING

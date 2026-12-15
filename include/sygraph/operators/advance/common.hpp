@@ -15,6 +15,7 @@
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/config.hpp>
 #include <sygraph/utils/config.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/device.hpp>
 #include <sygraph/utils/kernel.hpp>
 #include <sygraph/utils/types.hpp>
@@ -78,13 +79,12 @@ struct AdvanceContextBase {
     }
   }
 
-  SYCL_EXTERNAL inline void insert(const AdvanceContextState&, const vertex_t& vertex, const vertex_t& neighbor) const {
+  SYCL_EXTERNAL inline void
+  insert(const AdvanceContextState& state, const vertex_t& vertex, const vertex_t& neighbor, const CounterDevice& counters) const {
     if constexpr (OFW == sygraph::frontier::frontier_view::vertex) {
-      if constexpr (!sygraph::operators::is_pull<Direction>()) {
-        out_dev_frontier.insert(neighbor);
-      } else {
-        out_dev_frontier.insert(vertex);
-      }
+      const vertex_t target = sygraph::operators::is_pull<Direction>() ? vertex : neighbor;
+      counters.addInsert(state.item, out_dev_frontier, target);
+      out_dev_frontier.insert(target);
     }
   }
 };

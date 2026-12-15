@@ -49,6 +49,7 @@ struct GraphOptions {
   std::string path;
   size_t source = 0;
   size_t work_group_size = 0; // 0 keeps the library default
+  std::string counters_path;  // where to write the work counters; empty: not written
 };
 
 inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
@@ -74,6 +75,10 @@ inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
   source_opt->check(CLI::NonNegativeNumber);
 
   app.add_option("-w,--wg-size", opts.work_group_size, "Work-group size of the kernels (default: 512)")->check(CLI::PositiveNumber);
+
+#ifdef SYGRAPH_ENABLE_COUNTERS
+  app.add_option("--counters", opts.counters_path, "Write the per-launch work counters of the advances to this JSON file");
+#endif
 
   app.add_option("graph", opts.path, "Path to the graph file")->required();
 
@@ -165,13 +170,16 @@ inline void printProfilingOutput(const GraphOptions& opts) {
   } else if (opts.profile_summary) {
     sygraph::Profiler::print(false);
   }
-#else
-  (void)opts;
 #endif
+  if (!opts.counters_path.empty()) {
+    sygraph::Counters::writeJson(opts.counters_path);
+    std::cerr << "[*] Counters written to " << opts.counters_path << std::endl;
+  }
 }
 
 inline void clearProfilingOutput() {
 #ifdef ENABLE_PROFILING
   sygraph::Profiler::clear();
 #endif
+  sygraph::Counters::clear();
 }

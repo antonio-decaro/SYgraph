@@ -37,6 +37,7 @@
 #include <sygraph/operators/config.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/sync/atomics.hpp>
+#include <sygraph/utils/counters.hpp>
 
 #ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
@@ -398,6 +399,7 @@ public:
         };
         auto e = weighted ? push(detail::PRPushFunctor<true>{scaled_rank, new_rank})
                           : push(detail::PRPushFunctor<false>{scaled_rank, new_rank});
+        sygraph::Counters::label("push", iter);
         e.waitAndThrow();
 #ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::Push");
@@ -420,6 +422,7 @@ public:
         };
         auto e = weighted ? pull(detail::PRPullFunctor<true>{scaled_rank, new_rank})
                           : pull(detail::PRPullFunctor<false>{scaled_rank, new_rank});
+        sygraph::Counters::label("pull", iter);
         e.waitAndThrow();
 #ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::Pull");
