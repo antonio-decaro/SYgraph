@@ -91,7 +91,10 @@ int main(int argc, char** argv) {
   sssp.init(sssp_source);
 
   std::cout << "[*] Running SSSP on source " << opts.source << std::endl;
+  HostTimer timer;
+  timer.start(q);
   sssp.run<true>();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
 
@@ -119,6 +122,7 @@ int main(int argc, char** argv) {
   }
 
   printProfilingOutput(opts);
+  timer.print();
   // Profiling events must be released before queue/runtime teardown at exit.
   clearProfilingOutput();
 }

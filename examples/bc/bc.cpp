@@ -42,7 +42,10 @@ int main(int argc, char** argv) {
   bfs.init(bc_source);
 
   std::cout << "[*] Running BC on source " << opts.source << std::endl;
+  HostTimer timer;
+  timer.start(q);
   bfs.run();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
 
@@ -70,6 +73,7 @@ int main(int argc, char** argv) {
   // }
 
   printProfilingOutput(opts);
+  timer.print();
   // Profiling events must be released before queue/runtime teardown at exit.
   clearProfilingOutput();
 }
