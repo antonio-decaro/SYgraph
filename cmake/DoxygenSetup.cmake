@@ -90,6 +90,7 @@ if (SYGRAPH_DOCS)
   set(DOXYGEN_INPUT_FILES "${CMAKE_SOURCE_DIR}/docs/index.md ${CMAKE_SOURCE_DIR}/docs/pages/ ${CMAKE_SOURCE_DIR}/include/")
   # Absolute path: Doxygen runs from the build directory, where a bare "index.md" is not found.
   set(DOXYGEN_MAINPAGE "${CMAKE_SOURCE_DIR}/docs/index.md")
+  set(DOXYGEN_IMAGE_PATH "${CMAKE_SOURCE_DIR}/docs/images/performance")
   # Light-background logo by default; tweaks.css swaps in the dark-background one in dark mode.
   set(DOXYGEN_LOGO_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-light.png")
   set(DOXYGEN_LOGO_DARK_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-dark.png")

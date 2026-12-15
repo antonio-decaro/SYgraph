@@ -17,7 +17,9 @@ matrix for every algorithm and graph (see @ref perf_reproduce).
 | cuGraph | 26.10 (`pylibcugraph`, CUDA 12 wheels) |
 
 Times are medians in milliseconds of the algorithm alone, with the graph already on the GPU: loading and graph
-construction are excluded. Speedup is the other framework's time divided by SYgraph's.
+construction are excluded. The charts show SYgraph's speedup, the other framework's time divided by SYgraph's, on a
+logarithmic scale; the times are in the table under each chart. `benchmark/tools/docs_charts.py` draws the charts
+from a benchmark summary.
 
 | Graph | Vertices | Edges | Kind |
 |-------|---------:|------:|------|
@@ -34,6 +36,11 @@ construction are excluded. Speedup is the other framework's time divided by SYgr
 
 From 10 fixed sources per graph, push traversal in all frameworks.
 
+\image html bfs.svg width=720px
+
+<details>
+<summary>Median times (ms)</summary>
+
 | Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
 |-------|-------------:|-------------:|-------------:|-------------------:|-------------------:|
 | roadNet-CA | 23.1 | 177.2 | 122.7 | **7.7x** | **5.3x** |
@@ -45,9 +52,16 @@ From 10 fixed sources per graph, push traversal in all frameworks.
 | indochina-2004 | 14.4 | 41.3 | 65.1 | **2.9x** | **4.5x** |
 | soc-twitter-2010 | 61.9 | 153.0 | 209.9 | **2.5x** | **3.4x** |
 
+</details>
+
 ## Single-source shortest paths {#perf_sssp}
 
 From 10 fixed sources per graph.
+
+\image html sssp.svg width=720px
+
+<details>
+<summary>Median times (ms)</summary>
 
 | Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
 |-------|-------------:|-------------:|-------------:|-------------------:|-------------------:|
@@ -57,9 +71,16 @@ From 10 fixed sources per graph.
 | indochina-2004 | 23.7 | 40.2 | 119.5 | **1.7x** | **5.0x** |
 | soc-twitter-2010 | 82.4 | 168.6 | 330.7 | **2.0x** | **4.0x** |
 
+</details>
+
 ## Betweenness centrality {#perf_bc}
 
 Single-source dependency accumulation from 10 fixed sources per graph.
+
+\image html bc.svg width=720px
+
+<details>
+<summary>Median times (ms)</summary>
 
 | Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
 |-------|-------------:|-------------:|-------------:|-------------------:|-------------------:|
@@ -68,7 +89,14 @@ Single-source dependency accumulation from 10 fixed sources per graph.
 | kron_g500-logn21 | 64.2 | 92.2 | 161.4 | **1.4x** | **2.5x** |
 | soc-twitter-2010 | 248.6 | 329.0 | 698.5 | **1.3x** | **2.8x** |
 
+</details>
+
 ## k-core decomposition {#perf_kcore}
+
+\image html kcore.svg width=720px
+
+<details>
+<summary>Median times (ms)</summary>
 
 | Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
 |-------|-------------:|-------------:|-------------:|-------------------:|-------------------:|
@@ -78,7 +106,14 @@ Single-source dependency accumulation from 10 fixed sources per graph.
 | kron_g500-logn21 | 273.0 | 10,543 | 977.0 | **38.6x** | **3.6x** |
 | soc-twitter-2010 | 2,883 | 69,881 | 9,965 | **24.2x** | **3.5x** |
 
+</details>
+
 ## Triangle counting {#perf_tc}
+
+\image html tc.svg width=720px
+
+<details>
+<summary>Median times (ms)</summary>
 
 | Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
 |-------|-------------:|-------------:|-------------:|-------------------:|-------------------:|
@@ -87,6 +122,8 @@ Single-source dependency accumulation from 10 fixed sources per graph.
 | hollywood-2009 | 4,086 | 16,061 | 8,597 | **3.9x** | **2.1x** |
 | soc-orkut | 3,715 | 16,456 | 4,776 | **4.4x** | **1.3x** |
 | kron_g500-logn21 | 24,237 | 366,021 | 31,235 | **15.1x** | **1.3x** |
+
+</details>
 ## Reproducing the results {#perf_reproduce}
 
 ```sh
