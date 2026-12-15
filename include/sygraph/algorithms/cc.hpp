@@ -6,16 +6,14 @@
 
 #include <sycl/sycl.hpp>
 
+#include <memory>
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/sync/atomics.hpp>
 #include <sygraph/utils/counters.hpp>
-#ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
-#endif
-#include <memory>
 
 /**
  * @namespace sygraph
@@ -160,9 +158,7 @@ public:
       sygraph::Counters::label("advance", iter);
       e1.waitAndThrow();
 
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e1, "advance");
-#endif
 
       sygraph::frontier::swap(in_frontier, out_frontier);
       out_frontier.clear();

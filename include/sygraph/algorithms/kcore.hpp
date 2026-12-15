@@ -7,16 +7,14 @@
 #include "sygraph/operators/config.hpp"
 #include <sycl/sycl.hpp>
 
+#include <memory>
+#include <set>
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/utils/counters.hpp>
-#ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
-#endif
-#include <memory>
-#include <set>
 
 /**
  * @namespace sygraph
@@ -171,9 +169,7 @@ public:
       });
     });
     e_init.wait();
-#ifdef ENABLE_PROFILING
-sygraph::Profiler::addEvent(e_init, "e_init_degree");
-#endif
+    sygraph::Profiler::addEvent(e_init, "e_init_degree");
 
     // Compute max degree of the graph with SYCL reduction for max number
     edge_t max_degree = 0;
@@ -186,9 +182,7 @@ sygraph::Profiler::addEvent(e_init, "e_init_degree");
       });
     });
     e_max_deg.wait();
-#ifdef ENABLE_PROFILING
-sygraph::Profiler::addEvent(e_max_deg, "e_max_deg");
-#endif
+    sygraph::Profiler::addEvent(e_max_deg, "e_max_deg");
 
     max_degree = max_buf.get_host_access()[0];
 
@@ -251,18 +245,14 @@ sygraph::Profiler::addEvent(e_max_deg, "e_max_deg");
         });
       });
       e_insert.wait();
-#ifdef ENABLE_PROFILING
-sygraph::Profiler::addEvent(e_insert, "e_insert");
-#endif
+      sygraph::Profiler::addEvent(e_insert, "e_insert");
 
       while (!in_frontier.empty()) {
 
         e = compute_step();
         sygraph::Counters::label("compute", iter);
         e.waitAndThrow();
-#ifdef ENABLE_PROFILING
-sygraph::Profiler::addEvent(e, "compute");
-#endif
+        sygraph::Profiler::addEvent(e, "compute");
         if(push) {
           e = push_step();
         }
@@ -271,9 +261,7 @@ sygraph::Profiler::addEvent(e, "compute");
         }
         sygraph::Counters::label(push ? "push" : "pull", iter);
         e.waitAndThrow();
-#ifdef ENABLE_PROFILING
-sygraph::Profiler::addEvent(e, "advance");
-#endif
+        sygraph::Profiler::addEvent(e, "advance");
         sygraph::frontier::swap(in_frontier, out_frontier);
         out_frontier.clear();
         iter++;
@@ -290,9 +278,7 @@ sygraph::Profiler::addEvent(e, "advance");
         });
       });
       e_min.wait();
-#ifdef ENABLE_PROFILING
-sygraph::Profiler::addEvent(e_min, "e_min");
-#endif
+      sygraph::Profiler::addEvent(e_min, "e_min");
       k = static_cast<int>(min_buf.get_host_access()[0]);
     }
     details.iterations = iter;
@@ -307,9 +293,7 @@ sygraph::Profiler::addEvent(e_min, "e_min");
       });
     });
     e_maxcore.wait();
-#ifdef ENABLE_PROFILING
-sygraph::Profiler::addEvent(e_maxcore, "e_maxcore");
-#endif
+    sygraph::Profiler::addEvent(e_maxcore, "e_maxcore");
 
     details.max_core = static_cast<int>(max_core_buf.get_host_access()[0]);
     return details;
@@ -335,9 +319,7 @@ sygraph::Profiler::addEvent(e_maxcore, "e_maxcore");
     sycl::queue& queue = _instance->G.getQueue();
     auto e_copy = queue.copy(_instance->core, cores.data(), cores.size());
     e_copy.wait();
-#ifdef ENABLE_PROFILING
-sygraph::Profiler::addEvent(e_copy, "e_copy");
-#endif
+    sygraph::Profiler::addEvent(e_copy, "e_copy");
     return cores;
   }
 

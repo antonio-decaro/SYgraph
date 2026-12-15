@@ -13,12 +13,10 @@
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/filter/filter.hpp>
 #include <sygraph/operators/for/for.hpp>
-#include <sygraph/utils/counters.hpp>
-#include <vector>
-#ifdef ENABLE_PROFILING
-#include <sygraph/utils/profiler.hpp>
-#endif
 #include <sygraph/sync/atomics.hpp>
+#include <sygraph/utils/counters.hpp>
+#include <sygraph/utils/profiler.hpp>
+#include <vector>
 
 
 namespace sygraph {
@@ -212,17 +210,13 @@ public:
       sygraph::Counters::label("filter", iter);
       e2.wait();
 
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e1, "advance");
       sygraph::Profiler::addEvent(e2, "filter");
-#endif
 
       out_frontier.clear();
       iter++;
     }
-#ifdef ENABLE_PROFILING
-    sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges());
-#endif
+    if constexpr (sygraph::profiling_enabled) { sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges()); }
   }
 
   /**

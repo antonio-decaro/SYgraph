@@ -12,11 +12,9 @@
 #include <memory>
 
 #include <sygraph/graph/graph.hpp>
-#include <sygraph/utils/counters.hpp>
-#ifdef ENABLE_PROFILING
-#include <sygraph/utils/profiler.hpp>
-#endif
 #include <sygraph/sync/atomics.hpp>
+#include <sygraph/utils/counters.hpp>
+#include <sygraph/utils/profiler.hpp>
 
 
 namespace sygraph {
@@ -134,9 +132,7 @@ public:
     sygraph::Counters::label("tc", 0);
 
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "TC");
-#endif
   }
 
   /**

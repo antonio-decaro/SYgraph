@@ -8,7 +8,7 @@
 |--------|------|---------|-------------|
 | `SYGRAPH_BITMAP_SIZE` | Integer | `32` | Frontier bitmap word size in bits: `32` or `64`. Defines `BITMAP_SIZE`. |
 | `SYGRAPH_ENABLE_PROFILING` | Boolean | `OFF` | Records operator kernel events for `sygraph::Profiler`. Defines `ENABLE_PROFILING`. |
-| `SYGRAPH_ENABLE_COUNTERS` | Boolean | `OFF` | Counts the work of every work-item in the advance kernels for `sygraph::Counters` (slows them down). Defines `SYGRAPH_ENABLE_COUNTERS`. |
+| `SYGRAPH_ENABLE_COUNTERS` | Boolean | `OFF` | Counts the work of every work-item in the operator kernels for `sygraph::Counters` (slows them down). Defines `SYGRAPH_ENABLE_COUNTERS`. |
 | `SYGRAPH_ENABLE_PREFETCH` | Boolean | `OFF` | Prefetches `shared` USM allocations to the device when they are made. Defines `ENABLE_PREFETCH`. |
 | `SYGRAPH_BUILD_EXAMPLES` | Boolean | `OFF` | Builds the command-line examples into `build/bin`. |
 | `SYGRAPH_BUILD_TESTS` | Boolean | `OFF` | Builds the test suite; run it with `ctest --test-dir build/tests`. |
@@ -69,7 +69,7 @@ launch, grouped by tag (`advance`, `filter`, `computeActiveFrontier`, …), and 
 times. The queue must be created with profiling enabled:
 
 ```cpp
-#include <sygraph/sygraph.hpp>   // includes the profiler when ENABLE_PROFILING is defined
+#include <sygraph/sygraph.hpp>
 
 sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::enable_profiling()};
 auto G = sygraph::graph::build::fromCSR<sygraph::memory::space::device>(q, csr, props);
@@ -103,13 +103,17 @@ The edge throughput counts the edges the algorithm reports as visited, through `
 @note Call `sygraph::Profiler::clear()` before your program exits. The recorded events must be released while the
 SYCL runtime is still alive.
 
-To time your own kernels or operators, record their events as well:
+Without the option, `sygraph::Profiler` is still defined but every member does nothing, so code that calls it needs
+no `#ifdef`. To time your own kernels or operators, record their events as well:
 
 ```cpp
-#ifdef ENABLE_PROFILING
 auto e = sygraph::operators::advance::frontier<...>(G, in, out, functor);
-sygraph::Profiler::addEvent(e, "my_advance");
-#endif
+sygraph::Profiler::addEvent(e, "my_advance");          // compiles to nothing without the option
+sygraph::Profiler::addEvent(e, "my_level_", level);    // tag "my_level_<level>", built only when profiling
+
+if constexpr (sygraph::profiling_enabled) {            // skip work done only to feed the profiler
+  sygraph::Profiler::addVisitedEdges(countVisitedEdges());
+}
 ```
 
 You can also read the time of a single operator directly from its event, when the queue has profiling enabled,

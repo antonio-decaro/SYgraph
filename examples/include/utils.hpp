@@ -30,11 +30,11 @@ constexpr sygraph::memory::space graph_location = sygraph::memory::space::shared
 /// The queue is in-order: SYgraph skips the per-command waits it needs on out-of-order queues, which matters on graphs
 /// with many small levels (road networks).
 inline sycl::queue makeQueue() {
-#ifdef ENABLE_PROFILING
-  return sycl::queue{sycl::gpu_selector_v, {sycl::property::queue::in_order(), sycl::property::queue::enable_profiling()}};
-#else
-  return sycl::queue{sycl::gpu_selector_v, sycl::property::queue::in_order()};
-#endif
+  if constexpr (sygraph::profiling_enabled) {
+    return sycl::queue{sycl::gpu_selector_v, {sycl::property::queue::in_order(), sycl::property::queue::enable_profiling()}};
+  } else {
+    return sycl::queue{sycl::gpu_selector_v, sycl::property::queue::in_order()};
+  }
 }
 
 struct GraphOptions {
@@ -76,9 +76,9 @@ inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
 
   app.add_option("-w,--wg-size", opts.work_group_size, "Work-group size of the kernels (default: 512)")->check(CLI::PositiveNumber);
 
-#ifdef SYGRAPH_ENABLE_COUNTERS
-  app.add_option("--counters", opts.counters_path, "Write the per-launch work counters of the advances to this JSON file");
-#endif
+  if constexpr (sygraph::counters_enabled) {
+    app.add_option("--counters", opts.counters_path, "Write the per-launch work counters of the operators to this JSON file");
+  }
 
   app.add_option("graph", opts.path, "Path to the graph file")->required();
 
@@ -164,13 +164,11 @@ inline std::string failString() {
 }
 
 inline void printProfilingOutput(const GraphOptions& opts) {
-#ifdef ENABLE_PROFILING
   if (opts.profile_detailed) {
     sygraph::Profiler::print(true);
   } else if (opts.profile_summary) {
     sygraph::Profiler::print(false);
   }
-#endif
   if (!opts.counters_path.empty()) {
     sygraph::Counters::writeJson(opts.counters_path);
     std::cerr << "[*] Counters written to " << opts.counters_path << std::endl;
@@ -178,8 +176,6 @@ inline void printProfilingOutput(const GraphOptions& opts) {
 }
 
 inline void clearProfilingOutput() {
-#ifdef ENABLE_PROFILING
   sygraph::Profiler::clear();
-#endif
   sygraph::Counters::clear();
 }
