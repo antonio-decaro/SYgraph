@@ -35,6 +35,9 @@ add_executable(tc_algorithm algorithms/tc.cpp)
 add_executable(bc_algorithm algorithms/bc.cpp)
 add_executable(pr_algorithm algorithms/pr.cpp)
 add_executable(work_group_size utils/work_group_size.cpp)
+add_executable(counters utils/counters.cpp)
+# Counters are off in the library by default: this test turns them on for itself only.
+target_compile_definitions(counters PRIVATE SYGRAPH_ENABLE_COUNTERS)
 
 get_directory_property(all_targets BUILDSYSTEM_TARGETS)
 
@@ -266,6 +269,12 @@ add_test(
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+add_test(
+  NAME counters
+  COMMAND counters
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+
 set_tests_properties(
   test_bitmap_frontier
   test_mlb_frontier
@@ -301,5 +310,6 @@ set_tests_properties(
   pr_algorithm
   graph_mixed_types
   work_group_size
+  counters
   PROPERTIES ENVIRONMENT "${SYGRAPH_TEST_ENV}"
 )

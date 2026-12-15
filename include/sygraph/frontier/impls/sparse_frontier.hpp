@@ -14,10 +14,8 @@
 #include <sygraph/utils/config.hpp>
 #include <sygraph/utils/device.hpp>
 #include <sygraph/utils/memory.hpp>
-#include <sygraph/utils/types.hpp>
-#ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
-#endif
+#include <sygraph/utils/types.hpp>
 
 namespace sygraph {
 namespace frontier {
@@ -129,9 +127,7 @@ public:
     auto dev = _dev;
     auto e = _queue.single_task([=]() { dev.insert(static_cast<T>(idx)); });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "insertFrontierElement");
-#endif
     return true;
   }
 
@@ -185,9 +181,7 @@ public:
         }
       }
     });
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "clearSparseFrontier");
-#endif
     // Reset the counter only after every work-group has read it.
     auto reset_e = _queue.submit([&](sycl::handler& cgh) {
       cgh.depends_on(e);
@@ -206,9 +200,7 @@ public:
       const uint32_t listed = other_dev.getVertexList().size();
       for (size_t i = item.get_global_linear_id(); i < listed; i += global_size) { dev.insert(other_dev.getVertexList()[static_cast<uint32_t>(i)]); }
     });
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "mergeFrontier");
-#endif
     return {e};
   }
 

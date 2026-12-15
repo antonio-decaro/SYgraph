@@ -12,9 +12,7 @@
 #include <sygraph/sycl/event.hpp>
 #include <sygraph/utils/config.hpp>
 #include <sygraph/utils/device.hpp>
-#ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
-#endif
 
 /**
  * @file set_operations.hpp
@@ -62,9 +60,7 @@ sygraph::Event forEachElement(const Frontier<T, Type>& frontier, FnT fn) {
       }
     }
   });
-#ifdef ENABLE_PROFILING
   sygraph::Profiler::addEvent(e, "frontierSetOperation");
-#endif
   return {e};
 }
 

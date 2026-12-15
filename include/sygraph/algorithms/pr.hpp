@@ -37,10 +37,9 @@
 #include <sygraph/operators/config.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/sync/atomics.hpp>
+#include <sygraph/utils/counters.hpp>
 
-#ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
-#endif
 
 #include <chrono>
 #include <cmath>
@@ -193,9 +192,7 @@ struct PRInstance {
       });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "PR::OutDegree");
-#endif
 
     // Max out-degree for the topology-aware hybrid heuristic.
     {
@@ -345,9 +342,7 @@ public:
             });
       });
       e.wait();
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "PR::InitialDangling");
-#endif
     }
 
     // Probe: time push (iter 0) vs pull (iter 1), then commit to the faster for the
@@ -384,9 +379,7 @@ public:
         float base = (1.0f - damping + dsum[0]) / static_cast<float>(N);
         auto fill_e = queue.fill(new_rank, base, N);
         fill_e.wait();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(fill_e, "PR::Fill");
-#endif
       }
 
       // Edge contribution kernel (advance timed on the host for the probe).
@@ -398,11 +391,10 @@ public:
         };
         auto e = weighted ? push(detail::PRPushFunctor<true>{scaled_rank, new_rank})
                           : push(detail::PRPushFunctor<false>{scaled_rank, new_rank});
+        sygraph::Counters::label("push", iter);
         e.waitAndThrow();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::Push");
         sygraph::Profiler::addVisitedEdges(G.getEdgeCount());
-#endif
       } else {
         // Pull: advance::frontier<pull_all> visits EVERY vertex over the inverse CSR.
         // The explicit 4-arg form (dummy in AND out frontier) is kept DELIBERATELY
@@ -420,11 +412,10 @@ public:
         };
         auto e = weighted ? pull(detail::PRPullFunctor<true>{scaled_rank, new_rank})
                           : pull(detail::PRPullFunctor<false>{scaled_rank, new_rank});
+        sygraph::Counters::label("pull", iter);
         e.waitAndThrow();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::Pull");
         sygraph::Profiler::addVisitedEdges(G.getEdgeCount());
-#endif
       }
 
       // Probe: record the advance time of iter 0 (push) and iter 1 (pull); after the
@@ -465,9 +456,7 @@ public:
               });
         });
         e.wait();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::UpdateAndDangling");
-#endif
       }
 
       // Convergence check (L-infinity norm).

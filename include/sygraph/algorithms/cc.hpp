@@ -6,15 +6,14 @@
 
 #include <sycl/sycl.hpp>
 
+#include <memory>
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/sync/atomics.hpp>
-#ifdef ENABLE_PROFILING
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/profiler.hpp>
-#endif
-#include <memory>
 
 /**
  * @namespace sygraph
@@ -146,6 +145,7 @@ public:
           vertex_t src_label = sygraph::sync::load(&labels[src]);
           return sygraph::sync::max(&labels[dst], src_label) < src_label;
         });
+    sygraph::Counters::label("init", 0);
     e1.waitAndThrow();
 
     // TODO: Add automatic load_balancing for the type of graph.
@@ -155,11 +155,10 @@ public:
             vertex_t src_label = sygraph::sync::load(&labels[src]);
             return sygraph::sync::max(&labels[dst], src_label) < src_label;
           });
+      sygraph::Counters::label("advance", iter);
       e1.waitAndThrow();
 
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e1, "advance");
-#endif
 
       sygraph::frontier::swap(in_frontier, out_frontier);
       out_frontier.clear();

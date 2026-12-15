@@ -9,11 +9,9 @@
 #include <sygraph/utils/config.hpp>
 #include <sygraph/utils/device.hpp>
 #include <sygraph/utils/memory.hpp>
+#include <sygraph/utils/profiler.hpp>
 #include <sygraph/utils/types.hpp>
 #include <sygraph/utils/vector.hpp>
-#ifdef ENABLE_PROFILING
-#include <sygraph/utils/profiler.hpp>
-#endif
 
 namespace sygraph {
 namespace frontier {
@@ -265,9 +263,7 @@ public:
       });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "isFrontierEmpty");
-#endif
     return !check_buf.get_host_access()[0];
   }
 
@@ -280,9 +276,7 @@ public:
       cgh.single_task([=]() { check_acc[0] = bitmap.check(idx); });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "checkFrontierElement");
-#endif
     sycl::host_accessor check_acc(check_buf);
     return check_acc[0];
   }
@@ -294,9 +288,7 @@ public:
       cgh.single_task([=]() { bitmap.insert(idx); });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "insertFrontierElement");
-#endif
     return true;
   }
 
@@ -307,9 +299,7 @@ public:
       cgh.single_task([=]() { bitmap.remove(idx); });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "removeFrontierElement");
-#endif
     return true;
   }
 
@@ -333,9 +323,7 @@ public:
       });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "computeFrontierSize");
-#endif
     sycl::host_accessor<size_t, 1> size_acc(size_buf);
     return size_acc[0];
   }
@@ -351,9 +339,7 @@ public:
         cgh.parallel_for<merge_mlb_frontier_kernel>(sycl::range<1>(_bitmap.getBitmapSize(level)),
                                                     [=](sycl::id<1> idx) { data[idx] |= other_data[idx]; });
       });
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "mergeFrontier");
-#endif
       events.push_back(e);
     }
     return joinEvents(events);
@@ -370,9 +356,7 @@ public:
         cgh.parallel_for<intersect_mlb_frontier_kernel>(sycl::range<1>(_bitmap.getBitmapSize(level)),
                                                         [=](sycl::id<1> idx) { data[idx] &= other_data[idx]; });
       });
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "intersectFrontier");
-#endif
       events.push_back(e);
     }
     return joinEvents(events);
@@ -386,9 +370,7 @@ public:
       auto* other_data = other.getDeviceFrontier().getData(0);
       cgh.parallel_for(sycl::range<1>(_bitmap.getBitmapSize(0)), [=](sycl::id<1> idx) { data[idx] &= ~other_data[idx]; });
     });
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "subtractFrontier");
-#endif
     return {e};
   }
 
@@ -403,9 +385,7 @@ public:
       state.size[i] = _bitmap.getBitmapSize(i);
       state.data[i].resize(state.size[i]);
       auto e = _queue.copy(_bitmap.getData(i), state.data[i].data(), state.size[i]);
-#ifdef ENABLE_PROFILING
-      sygraph::Profiler::addEvent(e, "saveFrontierState_level_" + std::to_string(i));
-#endif
+      sygraph::Profiler::addEvent(e, "saveFrontierState_level_", i);
     }
 
     _queue.wait();
@@ -418,9 +398,7 @@ public:
     for (size_t i = 0; i < Levels; i++) {
       assert(state.size[i] == _bitmap.getBitmapSize(i));
       auto e = _queue.copy(state.data[i].data(), _bitmap.getData(i), state.size[i]);
-#ifdef ENABLE_PROFILING
-      sygraph::Profiler::addEvent(e, "loadFrontierState_level_" + std::to_string(i));
-#endif
+      sygraph::Profiler::addEvent(e, "loadFrontierState_level_", i);
     }
     _queue.wait();
   }
@@ -430,14 +408,10 @@ public:
     sycl::event e;
     for (size_t i = 0; i < Levels; i++) {
       e = _queue.fill(_bitmap.getData(i), static_cast<bitmap_type>(0), _bitmap.getBitmapSize(i));
-#ifdef ENABLE_PROFILING
-      sygraph::Profiler::addEvent(e, "clearFrontierLevel_" + std::to_string(i));
-#endif
+      sygraph::Profiler::addEvent(e, "clearFrontierLevel_", i);
     }
     e = _queue.fill(_bitmap.getOffsetsSize(), static_cast<uint32_t>(0), 1);
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "clearFrontierOffsets");
-#endif
     _queue.wait();
   }
 
@@ -505,9 +479,7 @@ public:
           });
     });
 
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "computeActiveFrontier");
-#endif
     return e;
   }
 

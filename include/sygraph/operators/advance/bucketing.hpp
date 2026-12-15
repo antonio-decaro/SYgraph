@@ -103,6 +103,7 @@ struct BitmapKernel {
 
       const uint32_t offset = sgroup_id * sgroup_size;
       if (context.check(state, assigned_vertex)) {
+        counters.add(item, counter::vertices);
         const uint32_t n_edges = graph_dev.getDegree(assigned_vertex);
         if (n_edges >= wgroup_size * wgroup_size) { // dispatch to the whole workgroup
           const uint32_t loc = wg_tail.fetch_add(1U);
@@ -172,9 +173,10 @@ struct BitmapKernel {
           const auto edge = n.getIndex();
           const auto weight = graph_dev.getEdgeWeight(edge);
           const auto neighbor = *n;
+          counters.add(item, counter::edges);
           if (!context.isValidNeighbor(state, neighbor)) { continue; }
           if (!functor(vertex, neighbor, edge, weight)) { continue; }
-          context.insert(state, vertex, neighbor);
+          context.insert(state, vertex, neighbor, counters);
           if (shouldShortCircuitLane()) { break; }
         }
       }
@@ -195,6 +197,7 @@ struct BitmapKernel {
   const sycl::local_accessor<uint32_t, 1> workgroup_reduce_tail;
   const sycl::local_accessor<uint32_t, 1> workgroup_ids;
   const sycl::local_accessor<uint32_t, 1> workgroup_claimed;
+  const CounterDevice counters; ///< Work counters; a no-op unless SYGRAPH_ENABLE_COUNTERS is defined.
   const LambdaT functor;
 
   template<typename WeightT, typename FlagAccessorT>
@@ -205,9 +208,10 @@ struct BitmapKernel {
                                         const WeightT& weight,
                                         const FlagAccessorT& flags,
                                         const uint32_t flag_index) const {
+    counters.add(state.item, counter::edges);
     if (!context.isValidNeighbor(state, neighbor)) { return false; }
     if (!functor(vertex, neighbor, edge, weight)) { return false; }
-    context.insert(state, vertex, neighbor);
+    context.insert(state, vertex, neighbor, counters);
     if constexpr (sygraph::operators::is_short_circuit<Direction>()) {
       sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> claimed(flags[flag_index]);
       claimed.store(1);
@@ -261,6 +265,8 @@ sygraph::Event launchBitmapKernel(GraphT& graph, const InFrontierT& in, const Ou
   const uint32_t max_num_subgroups = sygraph::detail::device::getMaxNumSubgroups(launch.q);
   using bitmap_kernel_t = BitmapKernel<InFW, OutFW, Direction, element_t, decltype(context), decltype(launch.graph_dev), LambdaT>;
 
+  const CounterDevice counters = sygraph::Counters::begin(launch.q, global_range[0], local_range[0], "advance::bucketing");
+
   auto e = launch.q.submit([&](sycl::handler& cgh) {
     cgh.depends_on(dependency);
     // Local storage used to distribute vertices across workgroups/subgroups.
@@ -290,6 +296,7 @@ sygraph::Event launchBitmapKernel(GraphT& graph, const InFrontierT& in, const Ou
                                      workgroup_reduce_tail,
                                      workgroup_ids,
                                      workgroup_claimed,
+                                     counters,
                                      std::forward<LambdaT>(functor)});
   });
   return {e};

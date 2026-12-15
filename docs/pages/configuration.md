@@ -8,6 +8,7 @@
 |--------|------|---------|-------------|
 | `SYGRAPH_BITMAP_SIZE` | Integer | `32` | Frontier bitmap word size in bits: `32` or `64`. Defines `BITMAP_SIZE`. |
 | `SYGRAPH_ENABLE_PROFILING` | Boolean | `OFF` | Records operator kernel events for `sygraph::Profiler`. Defines `ENABLE_PROFILING`. |
+| `SYGRAPH_ENABLE_COUNTERS` | Boolean | `OFF` | Counts the work of every work-item in the operator kernels for `sygraph::Counters` (slows them down). Defines `SYGRAPH_ENABLE_COUNTERS`. |
 | `SYGRAPH_ENABLE_PREFETCH` | Boolean | `OFF` | Prefetches `shared` USM allocations to the device when they are made. Defines `ENABLE_PREFETCH`. |
 | `SYGRAPH_BUILD_EXAMPLES` | Boolean | `OFF` | Builds the command-line examples into `build/bin`. |
 | `SYGRAPH_BUILD_TESTS` | Boolean | `OFF` | Builds the test suite; run it with `ctest --test-dir build/tests`. |
@@ -15,7 +16,7 @@
 | `GRAPH_LOCATION` | String | `device` | Examples only: memory space of the graph, `host`, `device` or `shared`. |
 | `ARCH` | String | empty | Examples and tests only: ahead-of-time target passed to `-fsycl-targets`, e.g. `nvidia_gpu_sm_80`, `spir64`, `amd_gpu_gfx90a`. |
 
-The three `SYGRAPH_*` library options become `INTERFACE` compile definitions of the `sygraph` target. Every target
+The four `SYGRAPH_*` library options become `INTERFACE` compile definitions of the `sygraph` target. Every target
 that links `sygraph` gets them. Without CMake, define them yourself (e.g. `-DBITMAP_SIZE=32`).
 
 ## Tuning for the device
@@ -68,7 +69,7 @@ launch, grouped by tag (`advance`, `filter`, `computeActiveFrontier`, …), and 
 times. The queue must be created with profiling enabled:
 
 ```cpp
-#include <sygraph/sygraph.hpp>   // includes the profiler when ENABLE_PROFILING is defined
+#include <sygraph/sygraph.hpp>
 
 sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::enable_profiling()};
 auto G = sygraph::graph::build::fromCSR<sygraph::memory::space::device>(q, csr, props);
@@ -102,13 +103,17 @@ The edge throughput counts the edges the algorithm reports as visited, through `
 @note Call `sygraph::Profiler::clear()` before your program exits. The recorded events must be released while the
 SYCL runtime is still alive.
 
-To time your own kernels or operators, record their events as well:
+Without the option, `sygraph::Profiler` is still defined but every member does nothing, so code that calls it needs
+no `#ifdef`. To time your own kernels or operators, record their events as well:
 
 ```cpp
-#ifdef ENABLE_PROFILING
 auto e = sygraph::operators::advance::frontier<...>(G, in, out, functor);
-sygraph::Profiler::addEvent(e, "my_advance");
-#endif
+sygraph::Profiler::addEvent(e, "my_advance");          // compiles to nothing without the option
+sygraph::Profiler::addEvent(e, "my_level_", level);    // tag "my_level_<level>", built only when profiling
+
+if constexpr (sygraph::profiling_enabled) {            // skip work done only to feed the profiler
+  sygraph::Profiler::addVisitedEdges(countVisitedEdges());
+}
 ```
 
 You can also read the time of a single operator directly from its event, when the queue has profiling enabled,
@@ -119,6 +124,41 @@ sygraph::Event e = sygraph::operators::advance::frontier<...>(G, in, out, functo
 e.waitAndThrow();
 float ms = e.getRuntime();
 ```
+
+## Work counters
+
+Build with `-DSYGRAPH_ENABLE_COUNTERS=ON` to see how the work of an operator is spread over the device. Every advance
+load balancer (`workgroup_mapped`, `subgroup_mapped`, `workitem_mapped`, `bucketing`), both filters (`external`,
+`inplace`) and both compute operators (`execute`, `reduce`) then count, for every work-item:
+
+| Counter | What it counts |
+|---------|----------------|
+| `vertices` | Advances: input vertices whose edges were expanded, on the work-item that owns the vertex. Filters and compute: frontier elements the functor was called on. |
+| `edges` | Edges the work-item visited (advances only). |
+| `inserts` | Elements inserted into the output frontier: an advance's accepted edges, an external filter's kept elements. |
+| `global_atomics` | Estimated device atomics of the inserts and removals: none when the bit is already set (MLB, sparse), one fetch-or on the bitmap word, one more when a sparse frontier lists the element, one fetch-and per removal. |
+| `removes` | Elements an in-place filter removed. |
+
+`sygraph::Counters` keeps one summary per launch: totals, one value per work-group, quantiles per sub-group and
+work-item, and the full rows of the busiest and a median work-group. Without the option every counting call compiles
+to nothing, and the `sygraph::Counters` functions do nothing, so code that calls them needs no `#ifdef`.
+
+The algorithms name each launch with its step and iteration (`push`/`pull` per BFS level, `advance` and `filter` per
+SSSP iteration, `forward`/`backward` per BC depth, `compute` and `push` per k-core round, and so on).
+The intersection operator has no kernel of its own (it calls the frontier set operations), so it is not counted. In your own code, call `label()` right after the
+launch; an unlabelled launch keeps its operator's name:
+
+```cpp
+auto e = sygraph::operators::advance::frontier<...>(G, in, out, functor);
+sygraph::Counters::label("my_advance", iter);
+...
+sygraph::Counters::writeJson("counters.json"); // or read Counters::snapshots()
+sygraph::Counters::clear();                    // before the queue is destroyed
+```
+
+The counters of a launch are read back when the next instrumented launch starts, or by `writeJson()`, `snapshots()`
+and `flush()`. Reading them waits for the kernel, so a counted run is serialised and its timings are not
+representative. Every example takes `--counters <file>` when built with the option.
 
 ## Building this documentation
 

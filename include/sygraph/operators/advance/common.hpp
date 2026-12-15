@@ -15,12 +15,11 @@
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/config.hpp>
 #include <sygraph/utils/config.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/device.hpp>
 #include <sygraph/utils/kernel.hpp>
-#include <sygraph/utils/types.hpp>
-#ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
-#endif
+#include <sygraph/utils/types.hpp>
 
 namespace sygraph {
 namespace operators {
@@ -78,13 +77,12 @@ struct AdvanceContextBase {
     }
   }
 
-  SYCL_EXTERNAL inline void insert(const AdvanceContextState&, const vertex_t& vertex, const vertex_t& neighbor) const {
+  SYCL_EXTERNAL inline void
+  insert(const AdvanceContextState& state, const vertex_t& vertex, const vertex_t& neighbor, const CounterDevice& counters) const {
     if constexpr (OFW == sygraph::frontier::frontier_view::vertex) {
-      if constexpr (!sygraph::operators::is_pull<Direction>()) {
-        out_dev_frontier.insert(neighbor);
-      } else {
-        out_dev_frontier.insert(vertex);
-      }
+      const vertex_t target = sygraph::operators::is_pull<Direction>() ? vertex : neighbor;
+      counters.addInsert(state.item, out_dev_frontier, target);
+      out_dev_frontier.insert(target);
     }
   }
 };
@@ -125,9 +123,7 @@ inline sygraph::detail::kernel::LaunchConfig buildVertexListLaunchConfig(const I
     uint32_t listed = 0;
     auto copy_e = q.copy(list.getCount(), &listed, 1);
     copy_e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(copy_e, "frontier_size_fetch");
-#endif
     requested_global = std::min(listed, list.getCapacity());
   } else {
     throw std::runtime_error("Invalid expected_size value");
@@ -167,9 +163,7 @@ buildAdvanceLaunchConfig(GraphT& graph, const InFrontierT& in, bool pull_advance
         config.dependency.wait_and_throw();
         auto copy_e = q.copy(in_dev_frontier.getOffsetsSize(), &active_size, 1);
         copy_e.wait();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(copy_e, "frontier_size_fetch");
-#endif
       }
       requested_global = static_cast<size_t>(active_size) * bitmap_range;
     } else {

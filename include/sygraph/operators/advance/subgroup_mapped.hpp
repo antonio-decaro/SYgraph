@@ -11,6 +11,7 @@
 #include <sygraph/operators/advance/common.hpp>
 #include <sygraph/operators/advance/workgroup_mapped.hpp>
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/counters.hpp>
 
 namespace sygraph {
 namespace operators {
@@ -45,6 +46,8 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
   using vertex_t = typename decltype(graph_dev)::vertex_t;
   using edge_t = typename decltype(graph_dev)::edge_t;
 
+  const CounterDevice counters = sygraph::Counters::begin(q, config.global[0], config.local[0], "advance::subgroup_mapped");
+
   auto e = q.submit([&](sycl::handler& cgh) {
     cgh.depends_on(config.dependency);
     sycl::local_accessor<vertex_t, 1> vertices{config.local, cgh};
@@ -71,6 +74,7 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
         vertex_t vertex = i < listed ? static_cast<vertex_t>(list[static_cast<uint32_t>(i)]) : vertex_t{0};
         const bool active = i < listed && vertex < num_nodes;
         const uint32_t degree = active ? static_cast<uint32_t>(graph_dev.getDegree(vertex)) : 0U;
+        if (active) { counters.add(item, counter::vertices); }
         const uint32_t inclusive_end = sycl::inclusive_scan_over_group(sg, degree, sycl::plus<uint32_t>());
         // A reduction rather than a broadcast of the last lane's scan: the OpenCL CPU device can run this kernel with
         // sub-groups of one work-item, where group_broadcast returned 0.
@@ -87,8 +91,12 @@ sygraph::Event launch(GraphT& graph, const InFrontierT& in, const OutFrontierT& 
           const edge_t edge = start_edges[base + slot] + static_cast<edge_t>(edge_rank - slot_begin);
           const vertex_t source = vertices[base + slot];
           const vertex_t neighbor = graph_dev.getDestinationVertex(edge);
+          counters.add(item, counter::edges);
           if (functor(source, neighbor, edge, graph_dev.getEdgeWeight(edge))) {
-            if constexpr (OutFW == sygraph::frontier::frontier_view::vertex) { out_dev.insert(neighbor); }
+            if constexpr (OutFW == sygraph::frontier::frontier_view::vertex) {
+              counters.addInsert(item, out_dev, neighbor);
+              out_dev.insert(neighbor);
+            }
           }
         }
         sycl::group_barrier(sg);

@@ -7,11 +7,9 @@
 #include <sygraph/sycl/event.hpp>
 #include <sygraph/utils/config.hpp>
 #include <sygraph/utils/memory.hpp>
+#include <sygraph/utils/profiler.hpp>
 #include <sygraph/utils/types.hpp>
 #include <sygraph/utils/vector.hpp>
-#ifdef ENABLE_PROFILING
-#include <sygraph/utils/profiler.hpp>
-#endif
 
 namespace sygraph {
 namespace frontier {
@@ -321,9 +319,7 @@ public:
           });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "getActiveElements");
-#endif
     size = g_tail_buffer.get_host_access()[0];
   }
 
@@ -443,9 +439,7 @@ public:
                        });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "computeActiveFrontier");
-#endif
     return _bitmap._offsets_size[0];
   }
 

@@ -10,15 +10,14 @@
 #include "sygraph/operators/config.hpp"
 #include <sycl/sycl.hpp>
 
+#include <memory>
+#include <set>
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/for/for.hpp>
-#ifdef ENABLE_PROFILING
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/profiler.hpp>
-#endif
-#include <memory>
-#include <set>
 
 /**
  * @namespace sygraph
@@ -275,10 +274,9 @@ public:
         e = pull_step();
         details.pull_steps.insert(iter);
       }
+      sygraph::Counters::label(push ? "push" : "pull", iter);
       e.waitAndThrow();
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "advance");
-#endif
       if (hybrid) {
         const auto degrees = fetchFrontierDegrees(out_frontier);
         unexplored -= degrees.in;
@@ -301,9 +299,7 @@ public:
       iter++;
     }
 
-#ifdef ENABLE_PROFILING
-    sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges());
-#endif
+    if constexpr (sygraph::profiling_enabled) { sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges()); }
     details.iterations = iter;
     return details;
   }
@@ -409,10 +405,9 @@ private:
             return false;
           },
           sygraph::frontier::size::infer_from_device);
+      sygraph::Counters::label("push", iter);
       if (wait_each) { e.waitAndThrow(); }
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "advance");
-#endif
       details.push_steps.insert(iter);
       sygraph::frontier::swap(in_frontier, out_frontier);
       auto clear_e = out_frontier.clearAsync();
@@ -420,9 +415,7 @@ private:
       iter++;
     }
 
-#ifdef ENABLE_PROFILING
-    sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges());
-#endif
+    if constexpr (sygraph::profiling_enabled) { sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges()); }
     details.iterations = iter;
     return details;
   }
@@ -450,9 +443,7 @@ private:
     auto reduce = [&](uint64_t& acc, auto&& functor) {
       auto e = sygraph::operators::compute::reduce<frontier_view_t::vertex, sycl::plus<uint64_t>>(G, frontier, acc, functor);
       e.waitAndThrow();
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "computeFrontierDegree");
-#endif
     };
 
     if (G.getEdgeCount() < (uint64_t{1} << 32)) {

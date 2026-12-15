@@ -42,7 +42,10 @@ int main(int argc, char** argv) {
   cc.init(cc_source);
 
   std::cout << "[*] Running CC on source " << opts.source << std::endl;
+  HostTimer timer;
+  timer.start(q);
   cc.run<true>();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
 
@@ -65,6 +68,7 @@ int main(int argc, char** argv) {
   }
 
   printProfilingOutput(opts);
+  timer.print();
   // Profiling events must be released before queue/runtime teardown at exit.
   clearProfilingOutput();
 }

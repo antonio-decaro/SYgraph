@@ -5,10 +5,12 @@
 #pragma once
 
 #include <CLI/CLI.hpp>
+#include <chrono>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <random>
+#include <sstream>
 #include <string>
 #include <unistd.h>
 
@@ -30,11 +32,11 @@ constexpr sygraph::memory::space graph_location = sygraph::memory::space::shared
 /// The queue is in-order: SYgraph skips the per-command waits it needs on out-of-order queues, which matters on graphs
 /// with many small levels (road networks).
 inline sycl::queue makeQueue() {
-#ifdef ENABLE_PROFILING
-  return sycl::queue{sycl::gpu_selector_v, {sycl::property::queue::in_order(), sycl::property::queue::enable_profiling()}};
-#else
-  return sycl::queue{sycl::gpu_selector_v, sycl::property::queue::in_order()};
-#endif
+  if constexpr (sygraph::profiling_enabled) {
+    return sycl::queue{sycl::gpu_selector_v, {sycl::property::queue::in_order(), sycl::property::queue::enable_profiling()}};
+  } else {
+    return sycl::queue{sycl::gpu_selector_v, sycl::property::queue::in_order()};
+  }
 }
 
 struct GraphOptions {
@@ -49,6 +51,7 @@ struct GraphOptions {
   std::string path;
   size_t source = 0;
   size_t work_group_size = 0; // 0 keeps the library default
+  std::string counters_path;  // where to write the work counters; empty: not written
 };
 
 inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
@@ -74,6 +77,10 @@ inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
   source_opt->check(CLI::NonNegativeNumber);
 
   app.add_option("-w,--wg-size", opts.work_group_size, "Work-group size of the kernels (default: 512)")->check(CLI::PositiveNumber);
+
+  if constexpr (sygraph::counters_enabled) {
+    app.add_option("--counters", opts.counters_path, "Write the per-launch work counters of the operators to this JSON file");
+  }
 
   app.add_option("graph", opts.path, "Path to the graph file")->required();
 
@@ -129,6 +136,36 @@ inline size_t getRandomSource(size_t size) {
   return dis(gen);
 }
 
+/// @brief Wall-clock timer around an algorithm run.
+///
+/// start() and stop() wait for the queue, so the time covers all the device work submitted in between. print() writes
+/// "Total Host Time: <ms> ms" with microsecond resolution; the scripts in benchmark/ parse this line.
+class HostTimer {
+public:
+  void start(sycl::queue& q) {
+    q.wait_and_throw();
+    begin_ = clock::now();
+  }
+
+  void stop(sycl::queue& q) {
+    q.wait_and_throw();
+    end_ = clock::now();
+  }
+
+  double milliseconds() const { return std::chrono::duration<double, std::milli>(end_ - begin_).count(); }
+
+  void print() const {
+    std::ostringstream ms;
+    ms << std::fixed << std::setprecision(3) << milliseconds();
+    std::cout << "Total Host Time: " << ms.str() << " ms" << std::endl;
+  }
+
+private:
+  using clock = std::chrono::steady_clock;
+  clock::time_point begin_;
+  clock::time_point end_;
+};
+
 template<typename GraphT>
 void printGraphInfo(const GraphT& g) {
   std::cerr << "-----------------------------------" << std::endl;
@@ -159,19 +196,18 @@ inline std::string failString() {
 }
 
 inline void printProfilingOutput(const GraphOptions& opts) {
-#ifdef ENABLE_PROFILING
   if (opts.profile_detailed) {
     sygraph::Profiler::print(true);
   } else if (opts.profile_summary) {
     sygraph::Profiler::print(false);
   }
-#else
-  (void)opts;
-#endif
+  if (!opts.counters_path.empty()) {
+    sygraph::Counters::writeJson(opts.counters_path);
+    std::cerr << "[*] Counters written to " << opts.counters_path << std::endl;
+  }
 }
 
 inline void clearProfilingOutput() {
-#ifdef ENABLE_PROFILING
   sygraph::Profiler::clear();
-#endif
+  sygraph::Counters::clear();
 }

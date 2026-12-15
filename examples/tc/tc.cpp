@@ -36,7 +36,10 @@ int main(int argc, char** argv) {
   tc.init();
 
   std::cout << "[*] Running TC" << std::endl;
+  HostTimer timer;
+  timer.start(q);
   tc.run<true>();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
 
@@ -59,6 +62,7 @@ int main(int argc, char** argv) {
   }
 
   printProfilingOutput(opts);
+  timer.print();
   // Profiling events must be released before queue/runtime teardown at exit.
   clearProfilingOutput();
 }
