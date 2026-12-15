@@ -106,7 +106,11 @@ ${CMAKE_SOURCE_DIR}/docs/tweaks.css")
       doxygen-awesome-fragment-copy-button.js
       doxygen-awesome-interactive-toc.js
       doxygen-awesome-paragraph-link.js)
-  set(DOXYGEN_EXTRA_FILES "${DOXYGEN_LOGO_DARK_PATH} ")
+  # The Performance page's interactive charts (loaded by docs/pages/performance.md).
+  set(DOXYGEN_EXTRA_FILES "${DOXYGEN_LOGO_DARK_PATH} \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-charts.js \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-charts.css \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-data.js ")
   set(_awesome_script_tags "")
   foreach(_script IN LISTS _awesome_scripts)
     string(APPEND DOXYGEN_EXTRA_FILES "${_awesome_dir}/${_script} ")

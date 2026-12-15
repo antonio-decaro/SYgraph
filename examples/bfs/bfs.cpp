@@ -134,9 +134,10 @@ int main(int argc, char** argv) {
   std::cout << "[*] Running BFS (" << directionToString(advance_direction) << " advance";
   if (advance_direction == sygraph::algorithms::bfs_direction::hybrid) { std::cout << ", alpha=" << alpha << ", beta=" << beta; }
   std::cout << ") from source vertex " << bfs_source << std::endl;
-  auto start_timer = std::chrono::high_resolution_clock::now();
+  HostTimer timer;
+  timer.start(q);
   auto details = bfs.run(advance_direction, alpha, beta);
-  auto end_timer = std::chrono::high_resolution_clock::now();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
 
@@ -176,6 +177,6 @@ int main(int argc, char** argv) {
   printProfilingOutput(opts);
   // Profiling events must be released before queue/runtime teardown at exit.
   clearProfilingOutput();
-  std::cout << "Total Host Time: " << std::chrono::duration_cast<std::chrono::milliseconds>(end_timer - start_timer).count() << " ms" << std::endl;
+  timer.print();
   return 0;
 }

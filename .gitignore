@@ -59,3 +59,6 @@ __pycache__/
 *.bin
 *.tar.gz
 html/
+
+# Benchmark builds, converted graphs and results
+benchmark/work/

@@ -400,9 +400,10 @@ int main(int argc, char** argv) {
   }
   std::cout << ")" << std::endl;
 
-  auto start_timer = std::chrono::high_resolution_clock::now();
+  HostTimer timer;
+  timer.start(q);
   auto details = pr.run(advance_direction, damping, epsilon, max_iter, alpha, beta);
-  auto end_timer = std::chrono::high_resolution_clock::now();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
   std::cerr << "Iterations: " << details.iterations << std::endl;
@@ -432,10 +433,7 @@ int main(int argc, char** argv) {
   if (opts.print_output) { printTopK(G, pr, top_k); }
 
   printProfilingOutput(opts);
+  timer.print();
   clearProfilingOutput();
-  std::cout << "Total Host Time: "
-            << std::chrono::duration_cast<std::chrono::milliseconds>(
-                   end_timer - start_timer).count()
-            << " ms" << std::endl;
   return 0;
 }

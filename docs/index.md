@@ -58,6 +58,7 @@ Start with **Getting Started**, then read **Core Concepts**. **Examples** has co
 - \subpage operators — advance, filter, compute and intersection in detail.
 - \subpage algorithms — the built-in algorithms and their parameters.
 - \subpage configuration — build options, device tuning and profiling.
+- \subpage performance — SYgraph compared with Gunrock and cuGraph on an NVIDIA GPU.
 
 The **API reference** (Namespaces, Classes and Files in the navigation) is generated from the source code comments.
 

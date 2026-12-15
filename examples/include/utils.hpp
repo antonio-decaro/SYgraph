@@ -5,10 +5,12 @@
 #pragma once
 
 #include <CLI/CLI.hpp>
+#include <chrono>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <random>
+#include <sstream>
 #include <string>
 #include <unistd.h>
 
@@ -133,6 +135,36 @@ inline size_t getRandomSource(size_t size) {
   std::uniform_int_distribution<> dis(0, size - 1);
   return dis(gen);
 }
+
+/// @brief Wall-clock timer around an algorithm run.
+///
+/// start() and stop() wait for the queue, so the time covers all the device work submitted in between. print() writes
+/// "Total Host Time: <ms> ms" with microsecond resolution; the scripts in benchmark/ parse this line.
+class HostTimer {
+public:
+  void start(sycl::queue& q) {
+    q.wait_and_throw();
+    begin_ = clock::now();
+  }
+
+  void stop(sycl::queue& q) {
+    q.wait_and_throw();
+    end_ = clock::now();
+  }
+
+  double milliseconds() const { return std::chrono::duration<double, std::milli>(end_ - begin_).count(); }
+
+  void print() const {
+    std::ostringstream ms;
+    ms << std::fixed << std::setprecision(3) << milliseconds();
+    std::cout << "Total Host Time: " << ms.str() << " ms" << std::endl;
+  }
+
+private:
+  using clock = std::chrono::steady_clock;
+  clock::time_point begin_;
+  clock::time_point end_;
+};
 
 template<typename GraphT>
 void printGraphInfo(const GraphT& g) {

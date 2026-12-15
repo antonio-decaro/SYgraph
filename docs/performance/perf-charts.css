@@ -1,0 +1,98 @@
+/* Interactive charts of the Performance page (perf-charts.js). Light and dark steps of the same three hues. */
+
+.perf-chart {
+  --perf-c1: #257de0; /* SYgraph */
+  --perf-c2: #f47230; /* Gunrock */
+  --perf-c3: #00b894; /* cuGraph */
+  --perf-surface: var(--page-background-color, #ffffff);
+  --perf-text: var(--page-foreground-color, #191919);
+  --perf-text-2: var(--page-secondary-foreground-color, #666666);
+  --perf-grid: var(--separator-color, #e5e5e5);
+  margin: 8px 0 16px;
+  max-width: 820px;
+}
+
+html.dark-mode .perf-chart {
+  --perf-c1: #338ced;
+  --perf-c2: #e76624;
+  --perf-c3: #00a888;
+}
+
+.perf-c1 { fill: var(--perf-c1); background: var(--perf-c1); }
+.perf-c2 { fill: var(--perf-c2); background: var(--perf-c2); }
+.perf-c3 { fill: var(--perf-c3); background: var(--perf-c3); }
+
+.perf-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  font-size: 13px;
+  color: var(--perf-text);
+  margin-bottom: 6px;
+}
+
+.perf-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.perf-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.perf-legend-note { color: var(--perf-text-2); font-size: 12px; margin-left: auto; }
+
+.perf-plot { position: relative; }
+.perf-svg { display: block; overflow: visible; }
+
+.perf-label { fill: var(--perf-text); font-size: 12px; }
+.perf-tick { fill: var(--perf-text-2); font-size: 11px; }
+.perf-grid { stroke: var(--perf-grid); stroke-width: 1; }
+.perf-axis { stroke: var(--perf-text-2); stroke-width: 1; }
+
+.perf-bar { transition: opacity 0.1s; }
+.perf-plot:hover .perf-bar { opacity: 0.55; }
+.perf-plot:hover .perf-bar.perf-active,
+.perf-bar.perf-active { opacity: 1; stroke: var(--perf-text); stroke-width: 1.5; }
+
+.perf-run { fill: var(--perf-text); fill-opacity: 0.75; stroke: var(--perf-surface); stroke-width: 1; pointer-events: none; }
+
+.perf-hit { fill: transparent; cursor: default; outline: none; }
+.perf-hit:focus-visible { stroke: var(--perf-text-2); stroke-dasharray: 3 3; }
+
+.perf-tooltip {
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+  min-width: 200px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--perf-surface);
+  color: var(--perf-text);
+  border: 1px solid var(--perf-grid);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.perf-tt-head { display: flex; align-items: center; gap: 6px; color: var(--perf-text-2); }
+.perf-tt-key { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
+.perf-tt-value { font-size: 18px; font-weight: 600; margin: 2px 0; }
+.perf-tt-sub { color: var(--perf-text-2); margin-bottom: 6px; }
+.perf-tt-runs { display: grid; grid-template-columns: auto auto; gap: 0 12px; font-variant-numeric: tabular-nums; }
+.perf-tt-src { color: var(--perf-text-2); }
+.perf-tt-ms { text-align: right; }
+
+/* Datasets chart: one neutral hue, distinct from the three framework colours. */
+.perf-datasets {
+  --perf-ds: #6a4ce2;
+  --perf-surface: var(--page-background-color, #ffffff);
+  --perf-text: var(--page-foreground-color, #191919);
+  --perf-text-2: var(--page-secondary-foreground-color, #666666);
+  --perf-grid: var(--separator-color, #e5e5e5);
+  margin: 8px 0 16px;
+  max-width: 820px;
+}
+
+html.dark-mode .perf-datasets { --perf-ds: #9887ef; }
+
+.perf-ds-note { display: block; margin: 0 0 6px; }
+.perf-ds-dot { fill: var(--perf-ds); fill-opacity: 0.7; stroke: var(--perf-surface); stroke-width: 2; outline: none; }
+.perf-ds-dot.perf-active { fill-opacity: 1; stroke: var(--perf-text); stroke-width: 1.5; }
+.perf-ds-dot:focus-visible { stroke: var(--perf-text); stroke-dasharray: 3 3; }
+.perf-tt-desc { max-width: 280px; }
+.perf-ds-label { pointer-events: none; }

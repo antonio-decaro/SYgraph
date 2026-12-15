@@ -6,11 +6,13 @@
 
 #include <sycl/sycl.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
+#include <sygraph/operators/config.hpp>
 #include <sygraph/operators/filter/filter.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/sync/atomics.hpp>
@@ -164,6 +166,10 @@ public:
   template<bool EnableProfiling = false>
   void run() {
     if (!_instance) { throw std::runtime_error("SSSP instance not initialized"); }
+    if (useSparseFrontier()) {
+      runSparse();
+      return;
+    }
 
     auto& G = _instance->G;
     auto& source = _instance->source;
@@ -252,6 +258,55 @@ public:
   }
 
 private:
+  /// Sparse frontiers pay off on graphs with a low average degree (road networks): many iterations, few vertices each.
+  bool useSparseFrontier() const {
+    const auto& G = _instance->G;
+    const double average_degree = static_cast<double>(G.getEdgeCount()) / static_cast<double>(std::max<size_t>(1, G.getVertexCount()));
+    return average_degree < sygraph::operators::automatic_degree_threshold;
+  }
+
+  /**
+   * Relaxation over sparse frontiers: each iteration costs time proportional to the frontier. The sparse frontier keeps
+   * each vertex once, so the vertices improved by several edges need no extra filter step. The advance reads the
+   * frontier's size on the device; on an in-order queue the only host synchronisation per iteration is the loop
+   * condition.
+   */
+  void runSparse() {
+    using sygraph::frontier::frontier_type;
+    using sygraph::frontier::frontier_view;
+    auto& G = _instance->G;
+    auto distances = _instance->distances;
+    sycl::queue& queue = G.getQueue();
+    // Waiting for each command is only needed when the queue does not order them.
+    const bool wait_each = !queue.is_in_order();
+
+    auto in_frontier = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::sparse>(queue, G);
+    auto out_frontier = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::sparse>(queue, G);
+    in_frontier.insert(_instance->source);
+
+    size_t iter = 0;
+    while (!in_frontier.empty()) {
+      auto e = sygraph::operators::advance::frontier<sygraph::operators::load_balancer::automatic, frontier_view::vertex, frontier_view::vertex>(
+          G,
+          in_frontier,
+          out_frontier,
+          [=](auto src, auto dst, auto edge, auto weight) -> bool {
+            weight_t distance_to_neighbor = sygraph::sync::load(&distances[src]) + weight;
+            return distance_to_neighbor < sygraph::sync::min(&distances[dst], &distance_to_neighbor);
+          },
+          sygraph::frontier::size::infer_from_device);
+      sygraph::Counters::label("advance", iter);
+      if (wait_each) { e.waitAndThrow(); }
+      sygraph::Profiler::addEvent(e, "advance");
+      sygraph::frontier::swap(in_frontier, out_frontier);
+      auto clear_e = out_frontier.clearAsync();
+      if (wait_each) { clear_e.waitAndThrow(); }
+      iter++;
+    }
+
+    if constexpr (sygraph::profiling_enabled) { sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges()); }
+  }
+
   GraphType& _g;
   std::unique_ptr<detail::SSSPInstance<GraphType>> _instance;
 };
