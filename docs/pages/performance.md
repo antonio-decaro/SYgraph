@@ -25,9 +25,9 @@ from a benchmark summary.
 |-------|---------:|------:|------|
 | roadNet-CA | 2.0 M | 5.5 M | road network |
 | road_usa | 23.9 M | 57.7 M | road network |
-| hollywood-2009 | 1.1 M | 113.9 M | collaboration |
+| hollywood-2009 | 1.1 M | 115.0 M | collaboration |
 | soc-LiveJournal1 | 4.8 M | 69.0 M | social |
-| soc-orkut | 3.0 M | 213.4 M | social |
+| soc-orkut | 3.0 M | 212.7 M | social |
 | kron_g500-logn21 | 2.1 M | 182.1 M | synthetic (Kronecker) |
 | indochina-2004 | 7.4 M | 194.1 M | web crawl |
 | soc-twitter-2010 | 21.3 M | 530.1 M | social |
@@ -44,7 +44,7 @@ From 10 fixed sources per graph, push traversal in all frameworks.
 | Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
 |-------|-------------:|-------------:|-------------:|-------------------:|-------------------:|
 | roadNet-CA | 23.1 | 177.2 | 122.7 | **7.7x** | **5.3x** |
-| road_usa | 186.0 | 1,597 | 1,201 | **8.6x** | **6.5x** |
+| road_usa | 186.3 | 1,597 | 1,201 | **8.6x** | **6.4x** |
 | hollywood-2009 | 5.7 | 14.9 | 19.8 | **2.6x** | **3.5x** |
 | soc-LiveJournal1 | 9.7 | 17.8 | 22.2 | **1.8x** | **2.3x** |
 | soc-orkut | 14.6 | 48.0 | 26.3 | **3.3x** | **1.8x** |
@@ -68,7 +68,7 @@ From 10 fixed sources per graph.
 | hollywood-2009 | 8.3 | 16.5 | 40.9 | **2.0x** | **4.9x** |
 | soc-LiveJournal1 | 13.6 | 16.9 | 44.4 | **1.2x** | **3.3x** |
 | soc-orkut | 20.1 | 51.8 | 62.8 | **2.6x** | **3.1x** |
-| indochina-2004 | 23.7 | 40.2 | 119.5 | **1.7x** | **5.0x** |
+| indochina-2004 | 23.7 | 40.2 | 119.5 | **1.7x** | **5.1x** |
 | soc-twitter-2010 | 82.4 | 168.6 | 330.7 | **2.0x** | **4.0x** |
 
 </details>
@@ -101,9 +101,9 @@ Single-source dependency accumulation from 10 fixed sources per graph.
 | Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
 |-------|-------------:|-------------:|-------------:|-------------------:|-------------------:|
 | road_usa | 69.2 | 161.8 | 97.4 | **2.3x** | **1.4x** |
-| hollywood-2009 | 936.0 | 12,400 | 2,962 | **13.2x** | **3.2x** |
-| soc-orkut | 847.0 | 4,016 | 2,863 | **4.7x** | **3.4x** |
-| kron_g500-logn21 | 273.0 | 10,543 | 977.0 | **38.6x** | **3.6x** |
+| hollywood-2009 | 936.2 | 12,400 | 2,962 | **13.2x** | **3.2x** |
+| soc-orkut | 846.6 | 4,016 | 2,863 | **4.7x** | **3.4x** |
+| kron_g500-logn21 | 273.0 | 10,543 | 976.9 | **38.6x** | **3.6x** |
 | soc-twitter-2010 | 2,883 | 69,881 | 9,965 | **24.2x** | **3.5x** |
 
 </details>
@@ -117,13 +117,14 @@ Single-source dependency accumulation from 10 fixed sources per graph.
 
 | Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
 |-------|-------------:|-------------:|-------------:|-------------------:|-------------------:|
-| roadNet-CA | 0.7 | 0.9 | 27.3 | **1.4x** | **42.0x** |
-| road_usa | 3.2 | 4.2 | 198.2 | **1.3x** | **61.9x** |
+| roadNet-CA | 0.6 | 0.9 | 27.3 | **1.4x** | **42.2x** |
+| road_usa | 3.2 | 4.2 | 198.2 | **1.3x** | **61.6x** |
 | hollywood-2009 | 4,086 | 16,061 | 8,597 | **3.9x** | **2.1x** |
 | soc-orkut | 3,715 | 16,456 | 4,776 | **4.4x** | **1.3x** |
 | kron_g500-logn21 | 24,237 | 366,021 | 31,235 | **15.1x** | **1.3x** |
 
 </details>
+
 ## Reproducing the results {#perf_reproduce}
 
 ```sh
