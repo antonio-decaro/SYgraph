@@ -22,7 +22,8 @@ BASELINE = "sygraph"
 SELECTION = {
     "bfs": ["roadNet-CA", "road_usa", "hollywood-2009", "soc-LiveJournal1", "soc-orkut", "kron_g500-logn21",
             "indochina-2004", "soc-twitter-2010"],
-    "sssp": ["hollywood-2009", "soc-LiveJournal1", "soc-orkut", "indochina-2004", "soc-twitter-2010"],
+    "sssp": ["roadNet-CA", "road_usa", "hollywood-2009", "soc-LiveJournal1", "soc-orkut", "indochina-2004",
+             "soc-twitter-2010"],
     "bc": ["soc-LiveJournal1", "soc-orkut", "kron_g500-logn21", "soc-twitter-2010"],
     "kcore": ["road_usa", "hollywood-2009", "soc-orkut", "kron_g500-logn21", "soc-twitter-2010"],
     "tc": ["roadNet-CA", "road_usa", "hollywood-2009", "soc-orkut", "kron_g500-logn21"],

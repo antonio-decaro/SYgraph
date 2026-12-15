@@ -56,7 +56,8 @@ From 10 fixed sources per graph, push traversal in all frameworks.
 
 ## Single-source shortest paths {#perf_sssp}
 
-From 10 fixed sources per graph.
+From 10 fixed sources per graph. On low-degree graphs (the road networks) SYgraph relaxes over sparse frontiers.
+SYgraph's SSSP times come from a later run of SYgraph alone, on the same machine with the same sources.
 
 \image html sssp.svg width=720px
 
@@ -65,10 +66,12 @@ From 10 fixed sources per graph.
 
 | Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
 |-------|-------------:|-------------:|-------------:|-------------------:|-------------------:|
-| hollywood-2009 | 8.3 | 16.5 | 40.9 | **2.0x** | **4.9x** |
+| roadNet-CA | 27.1 | 37.1 | 287.3 | **1.4x** | **10.6x** |
+| road_usa | 233.9 | 340.2 | 2,631 | **1.5x** | **11.2x** |
+| hollywood-2009 | 8.5 | 16.5 | 40.9 | **1.9x** | **4.8x** |
 | soc-LiveJournal1 | 13.6 | 16.9 | 44.4 | **1.2x** | **3.3x** |
-| soc-orkut | 20.1 | 51.8 | 62.8 | **2.6x** | **3.1x** |
-| indochina-2004 | 23.7 | 40.2 | 119.5 | **1.7x** | **5.1x** |
+| soc-orkut | 20.2 | 51.8 | 62.8 | **2.6x** | **3.1x** |
+| indochina-2004 | 23.7 | 40.2 | 119.5 | **1.7x** | **5.0x** |
 | soc-twitter-2010 | 82.4 | 168.6 | 330.7 | **2.0x** | **4.0x** |
 
 </details>
