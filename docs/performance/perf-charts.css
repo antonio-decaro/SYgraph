@@ -76,3 +76,23 @@ html.dark-mode .perf-chart {
 .perf-tt-runs { display: grid; grid-template-columns: auto auto; gap: 0 12px; font-variant-numeric: tabular-nums; }
 .perf-tt-src { color: var(--perf-text-2); }
 .perf-tt-ms { text-align: right; }
+
+/* Datasets chart: one neutral hue, distinct from the three framework colours. */
+.perf-datasets {
+  --perf-ds: #6a4ce2;
+  --perf-surface: var(--page-background-color, #ffffff);
+  --perf-text: var(--page-foreground-color, #191919);
+  --perf-text-2: var(--page-secondary-foreground-color, #666666);
+  --perf-grid: var(--separator-color, #e5e5e5);
+  margin: 8px 0 16px;
+  max-width: 820px;
+}
+
+html.dark-mode .perf-datasets { --perf-ds: #9887ef; }
+
+.perf-ds-note { display: block; margin: 0 0 6px; }
+.perf-ds-dot { fill: var(--perf-ds); fill-opacity: 0.7; stroke: var(--perf-surface); stroke-width: 2; outline: none; }
+.perf-ds-dot.perf-active { fill-opacity: 1; stroke: var(--perf-text); stroke-width: 1.5; }
+.perf-ds-dot:focus-visible { stroke: var(--perf-text); stroke-dasharray: 3 3; }
+.perf-tt-desc { max-width: 280px; }
+.perf-ds-label { pointer-events: none; }

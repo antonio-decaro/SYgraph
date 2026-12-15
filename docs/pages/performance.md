@@ -4,15 +4,40 @@
 
 This page compares SYgraph with two established CUDA graph frameworks, [Gunrock](https://github.com/gunrock/gunrock)
 and [cuGraph](https://github.com/rapidsai/cugraph), on breadth-first search and single-source shortest paths, on the
-same NVIDIA A100, graphs and sources. It shows selected results: the workloads where SYgraph leads. The scripts in
-`benchmark/` reproduce them and produce the full comparison matrix for every algorithm and graph (see
-@ref perf_reproduce).
+same NVIDIA A100, graphs and sources. It reports every graph of the benchmark, including the ones where another
+framework is faster. The scripts in `benchmark/` reproduce the results and produce the full comparison matrix for
+every algorithm and graph (see @ref perf_reproduce).
 
 \htmlonly
 <link rel="stylesheet" href="perf-charts.css">
 <script src="perf-data.js"></script>
 <script src="perf-charts.js"></script>
 \endhtmlonly
+
+## Datasets {#perf_datasets}
+
+Eight graphs from public collections, from road networks with two or three edges per vertex and hundreds to thousands
+of BFS levels, to social, web and synthetic graphs with tens to a hundred edges per vertex and a few tens of levels. The chart places each graph by its
+average degree and its BFS depth, the median number of levels of the benchmark's BFS runs from its 10 sources; the
+two decide whether a traversal is limited by the number of iterations or by the work per iteration. Hover over or
+focus a dot for the description of the graph.
+
+\htmlonly
+<div class="perf-datasets"></div>
+\endhtmlonly
+
+<!-- perf-datasets -->
+| Graph | Description | Vertices | Edges | Avg. degree | Max. degree | Symmetric | BFS depth | Origin |
+|-------|-------------|-----:|-----:|-----:|-----:|:---:|-----:|-------|
+| roadNet-CA | Road network of California: intersections and road segments. | 2.0 M | 5.5 M | 2.8 | 12 | yes | 673 | SNAP |
+| road_usa | Road network of the whole United States, from the 9th DIMACS challenge. | 23.9 M | 57.7 M | 2.4 | 9 | yes | 5823 | SuiteSparse, DIMACS10 |
+| hollywood-2009 | Actors linked when they appeared in the same film. | 1.1 M | 115.0 M | 100.9 | 11,469 | yes | 9 | LAW |
+| soc-LiveJournal1 | LiveJournal friendship links, directed. | 4.8 M | 69.0 M | 14.2 | 20,293 | no | 15 | SNAP |
+| soc-orkut | Friendships of the Orkut social network. | 3.0 M | 212.7 M | 71.0 | 27,466 | yes | 8 | Network Repository |
+| kron_g500-logn21 | Kronecker graph of the Graph500 generator, scale 21. | 2.1 M | 182.1 M | 86.8 | 213,906 | yes | 6 | SuiteSparse, DIMACS10 |
+| indochina-2004 | Web crawl of the country domains of Indochina, directed. | 7.4 M | 194.1 M | 26.2 | 6,985 | no | 41 | LAW |
+| soc-twitter-2010 | Twitter follower graph of 2010. | 21.3 M | 530.1 M | 24.9 | 698,112 | yes | 17 | Network Repository |
+<!-- perf-datasets -->
 
 ## Setup {#perf_setup}
 
@@ -26,19 +51,9 @@ same NVIDIA A100, graphs and sources. It shows selected results: the workloads w
 Times are medians in milliseconds of the algorithm alone, over 10 fixed sources per graph, with the graph already on
 the GPU: loading and graph construction are excluded. Each chart shows the median time of every framework (bar,
 logarithmic axis) and every individual run (dots); hover over or focus a bar to read the time of each run. The table
-under each chart gives the medians and SYgraph's speedup, the other framework's median divided by SYgraph's.
+under each chart gives the medians and SYgraph's speedup, the other framework's median divided by SYgraph's:
+bold where SYgraph is faster, below 1x where the other framework is.
 `benchmark/tools/docs_perf.py` writes the charts' data and the tables from a benchmark run.
-
-| Graph | Vertices | Edges | Kind |
-|-------|---------:|------:|------|
-| roadNet-CA | 2.0 M | 5.5 M | road network |
-| road_usa | 23.9 M | 57.7 M | road network |
-| hollywood-2009 | 1.1 M | 115.0 M | collaboration |
-| soc-LiveJournal1 | 4.8 M | 69.0 M | social |
-| soc-orkut | 3.0 M | 212.7 M | social |
-| kron_g500-logn21 | 2.1 M | 182.1 M | synthetic (Kronecker) |
-| indochina-2004 | 7.4 M | 194.1 M | web crawl |
-| soc-twitter-2010 | 21.3 M | 530.1 M | social |
 
 ## Breadth-first search {#perf_bfs}
 
@@ -63,7 +78,8 @@ Push traversal in all frameworks.
 
 ## Single-source shortest paths {#perf_sssp}
 
-Road networks use the sparse-frontier path of SYgraph (average degree below 8).
+Road networks use the sparse-frontier path of SYgraph (average degree below 8). On soc-LiveJournal1 Gunrock is
+faster than SYgraph; a second run confirmed it.
 
 \htmlonly
 <div class="perf-chart" data-algo="sssp"></div>
@@ -75,6 +91,7 @@ Road networks use the sparse-frontier path of SYgraph (average degree below 8).
 | roadNet-CA | 29.3 | 45.1 | 350.0 | **1.5x** | **11.9x** |
 | road_usa | 234.0 | 411.8 | 2,944 | **1.8x** | **12.6x** |
 | hollywood-2009 | 10.2 | 20.3 | 46.3 | **2.0x** | **4.5x** |
+| soc-LiveJournal1 | 11.5 | 9.2 | 45.4 | 0.80x | **3.9x** |
 | soc-orkut | 15.8 | 21.7 | 51.3 | **1.4x** | **3.2x** |
 | kron_g500-logn21 | 14.4 | 34.9 | 66.5 | **2.4x** | **4.6x** |
 | indochina-2004 | 31.4 | 52.7 | 158.9 | **1.7x** | **5.1x** |
@@ -88,6 +105,8 @@ export BENCH_CUDA_ARCH=80 BENCH_DATASETS=/path/to/datasets
 benchmark/setup/all.sh                    # build SYgraph, Gunrock and cuGraph at pinned versions
 BENCH_ALGOS="bfs sssp" benchmark/run.sh   # every framework x graph, for the algorithms on this page
 benchmark/work/deps/cugraph-venv/bin/python benchmark/tools/summarize.py benchmark/work/results/<run>
+# Update this page: charts' data, datasets and tables
+benchmark/work/deps/cugraph-venv/bin/python benchmark/tools/docs_perf.py benchmark/work/results/<run> "$BENCH_DATASETS"
 ```
 
 `benchmark/README.md` describes the settings, what each framework's timer measures and the differences between the
