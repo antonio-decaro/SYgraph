@@ -60,6 +60,18 @@ bench_mtx() {
   echo "$mtx"
 }
 
+# Copy of a graph in another framework's format (tools/bin2formats.py), converted once and cached in BENCH_CONVERTED.
+# Usage: bench_converted <graph> <format> <extension>, e.g. bench_converted roadNet-CA gap wsg
+bench_converted() {
+  local file=$BENCH_CONVERTED/$1.$3
+  if [[ ! -f $file ]]; then
+    mkdir -p "$BENCH_CONVERTED"
+    echo -n " (converting $1 to .$3)" >&2
+    "$BENCH_PYTHON" "$BENCH_DIR/tools/bin2formats.py" "$2" "$(bench_graph_bin "$1")" "$file" || return 1
+  fi
+  echo "$file"
+}
+
 # Python with numpy and pandas, for the conversion and the summary. The cuGraph environment has both.
 : "${BENCH_PYTHON:=$BENCH_DEPS/cugraph-venv/bin/python}"
 [[ -x $BENCH_PYTHON ]] || BENCH_PYTHON=python3

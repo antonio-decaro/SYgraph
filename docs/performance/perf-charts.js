@@ -65,7 +65,12 @@
   }
 
   function draw(container, algo, data) {
-    var frameworks = data.frameworks;
+    // Only the frameworks that ran this algorithm; each keeps the colour of its position in the full list.
+    var frameworks = [];
+    data.frameworks.forEach(function (fw, i) {
+      var runs = algo.runs[fw.id] || {};
+      if (Object.keys(runs).some(function (g) { return runs[g].length; })) frameworks.push({ id: fw.id, name: fw.name, c: i + 1 });
+    });
     var graphs = algo.graphs;
     container.textContent = "";
 
@@ -73,7 +78,7 @@
     var legend = html("div", "perf-legend", container);
     frameworks.forEach(function (fw, i) {
       var item = html("span", "perf-legend-item", legend);
-      html("span", "perf-swatch perf-c" + (i + 1), item);
+      html("span", "perf-swatch perf-c" + fw.c, item);
       html("span", "", item, fw.name);
     });
     html("span", "perf-legend-note", legend, "bar: median · dots: individual runs · lower is better");
@@ -126,7 +131,7 @@
         var s = series[fi][gi];
         if (s.median === null) return;
         var by = y + fi * (BAR + BAR_GAP);
-        var bar = svg("rect", { x: x0, y: by, width: Math.max(2, x(s.median) - x0), height: BAR, rx: 3, class: "perf-bar perf-c" + (fi + 1) }, root);
+        var bar = svg("rect", { x: x0, y: by, width: Math.max(2, x(s.median) - x0), height: BAR, rx: 3, class: "perf-bar perf-c" + fw.c }, root);
         s.runs.forEach(function (r) {
           svg("circle", { cx: x(r[1]), cy: by + BAR / 2, r: 2.5, class: "perf-run" }, root);
         });
@@ -136,7 +141,7 @@
         hit.setAttribute("aria-label", g + ", " + fw.name + ": median " + formatMs(s.median));
 
         function show(px, py) {
-          fillTooltip(tooltip, g, fw.name, fi, s);
+          fillTooltip(tooltip, g, fw.name, fw.c, s);
           tooltip.hidden = false;
           bar.classList.add("perf-active");
           var box = wrap.getBoundingClientRect();
@@ -161,10 +166,10 @@
     });
   }
 
-  function fillTooltip(tooltip, graph, framework, fi, s) {
+  function fillTooltip(tooltip, graph, framework, c, s) {
     tooltip.textContent = "";
     var head = html("div", "perf-tt-head", tooltip);
-    html("span", "perf-tt-key perf-c" + (fi + 1), head);
+    html("span", "perf-tt-key perf-c" + c, head);
     html("span", "", head, framework + " · " + graph);
     html("div", "perf-tt-value", tooltip, formatMs(s.median));
     var times = s.runs.map(function (r) { return r[1]; });

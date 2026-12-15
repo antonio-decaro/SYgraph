@@ -25,7 +25,8 @@ PAGE = os.path.join(ROOT, "docs", "pages", "performance.md")
 DATA = os.path.join(ROOT, "docs", "performance", "perf-data.js")
 
 BASELINE = "sygraph"
-FRAMEWORKS = [("sygraph", "SYgraph"), ("gunrock", "Gunrock"), ("cugraph", "cuGraph")]
+FRAMEWORKS = [("sygraph", "SYgraph"), ("gunrock", "Gunrock"), ("cugraph", "cuGraph"), ("tigr", "Tigr"), ("adds", "ADDS"),
+              ("gap", "GAP (CPU)")]
 
 # Algorithm -> graphs shown on the Performance page, in display order.
 SELECTION = {
@@ -122,16 +123,24 @@ def fmt(ms):
 
 
 def table(algo, runs):
-    others = [(fw, name) for fw, name in FRAMEWORKS if fw != BASELINE]
-    header = ["Graph"] + [f"{name} (ms)" for _, name in FRAMEWORKS] + [f"Speedup vs {name}" for _, name in others]
+    """Median time of every framework that ran the algorithm; after each other framework, SYgraph's speedup over it."""
+    fws = [(fw, name) for fw, name in FRAMEWORKS if any(runs.get((algo, g, fw)) for g in SELECTION[algo])]
+    header = ["Graph"] + [f"{name} (ms)" for _, name in fws]
     lines = ["| " + " | ".join(header) + " |", "|-------|" + "-----:|" * (len(header) - 1)]
     for graph in SELECTION[algo]:
-        medians = {fw: statistics.median(t for _, t in runs.get((algo, graph, fw), [(0, float("nan"))]))
-                   for fw, _ in FRAMEWORKS}
-        cells = [graph] + [fmt(medians[fw]) for fw, _ in FRAMEWORKS]
-        # Bold where SYgraph is faster; below 1x the other framework is.
-        speedups = [medians[fw] / medians[BASELINE] for fw, _ in others]
-        cells += [f"**{v:.1f}x**" if v >= 1 else f"{v:.2f}x" for v in speedups]
+        medians = {fw: statistics.median(t for _, t in runs[(algo, graph, fw)]) if runs.get((algo, graph, fw))
+                   else None for fw, _ in fws}
+        cells = [graph]
+        for fw, _ in fws:
+            ms = medians[fw]
+            if ms is None:
+                cells.append("–")
+            elif fw == BASELINE:
+                cells.append(fmt(ms))
+            else:
+                # Bold where SYgraph is faster; below 1x the other framework is.
+                v = ms / medians[BASELINE]
+                cells.append(f"{fmt(ms)} ({f'**{v:.1f}x**' if v >= 1 else f'{v:.2f}x'})")
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -144,7 +153,8 @@ def main():
     datasets = describe(sys.argv[2], results) if len(sys.argv) == 3 else None
 
     data = {
-        "frameworks": [{"id": fw, "name": name} for fw, name in FRAMEWORKS],
+        "frameworks": [{"id": fw, "name": name} for fw, name in FRAMEWORKS
+                       if any(k[2] == fw for k in runs)],
         "algorithms": {
             algo: {
                 "graphs": graphs,

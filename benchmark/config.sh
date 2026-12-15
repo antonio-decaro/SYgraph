@@ -18,7 +18,7 @@ SYGRAPH_ROOT=$(cd -- "$BENCH_DIR/.." &>/dev/null && pwd)
 : "${BENCH_CUDA_ARCH:=70}" # 70 = V100, 80 = A100, 90 = H100
 
 # Experiment size.
-: "${BENCH_FRAMEWORKS:=sygraph gunrock cugraph}"
+: "${BENCH_FRAMEWORKS:=sygraph gunrock cugraph tigr adds gap}"
 : "${BENCH_ALGOS:=bfs sssp bc cc pr kcore tc}"
 : "${BENCH_GRAPHS:=roadNet-CA road_usa hollywood-2009 soc-LiveJournal1 soc-orkut kron_g500-logn21 indochina-2004 soc-twitter-2010}"
 : "${BENCH_NUM_SOURCES:=10}" # sources per graph for bfs, sssp and bc
@@ -40,6 +40,12 @@ SYGRAPH_ROOT=$(cd -- "$BENCH_DIR/.." &>/dev/null && pwd)
 : "${GUNROCK_COMMIT:=845c062}"
 : "${CUGRAPH_VERSION:=26.10.*}"
 : "${CUGRAPH_CUDA:=cu12}" # cu13 wheels do not support Volta
+: "${TIGR_REPO:=https://github.com/AutomataLab/Tigr.git}"
+: "${TIGR_COMMIT:=a9b7c08}"
+: "${ADDS_REPO:=https://github.com/Leo9660/MLMQ.git}" # ADDS is the baseline shipped with MLMQ
+: "${ADDS_COMMIT:=77d81ab}"
+: "${GAP_REPO:=https://github.com/sbeamer/gapbs.git}"
+: "${GAP_COMMIT:=941462c}"
 
 # Fixed sources, so that every framework starts from the same vertices. The first BENCH_NUM_SOURCES are used.
 declare -A BENCH_SOURCES=(

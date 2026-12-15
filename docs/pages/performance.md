@@ -2,9 +2,11 @@
 
 [TOC]
 
-This page compares SYgraph with two established CUDA graph frameworks, [Gunrock](https://github.com/gunrock/gunrock)
-and [cuGraph](https://github.com/rapidsai/cugraph), on breadth-first search and single-source shortest paths, on the
-same NVIDIA A100, graphs and sources. It reports every graph of the benchmark, including the ones where another
+This page compares SYgraph with other graph frameworks on breadth-first search and single-source shortest paths, on the
+same NVIDIA A100, graphs and sources: the CUDA frameworks [Gunrock](https://github.com/gunrock/gunrock),
+[cuGraph](https://github.com/rapidsai/cugraph) and [Tigr](https://github.com/AutomataLab/Tigr), the specialised GPU
+SSSP [ADDS](https://github.com/Leo9660/MLMQ) (asynchronous dynamic delta-stepping), and, as a CPU reference, the
+[GAP Benchmark Suite](https://github.com/sbeamer/gapbs) on the host's processor. It reports every graph of the benchmark, including the ones where another
 framework is faster. The scripts in `benchmark/` reproduce the results and produce the full comparison matrix for
 every algorithm and graph (see @ref perf_reproduce).
 
@@ -47,55 +49,67 @@ focus a dot for the description of the graph.
 | SYgraph | oneAPI DPC++ 2026.2 (`icpx`), ahead-of-time for `nvidia_gpu_sm_80`, in-order queue |
 | Gunrock | essentials, commit `845c062`, built for `sm_80` |
 | cuGraph | 26.10 (`pylibcugraph`, CUDA 12 wheels) |
+| Tigr | commit `a9b7c08`, built for `sm_80` |
+| ADDS | as shipped with MLMQ, commit `77d81ab`, integer weights, built for `sm_80` |
+| GAP | commit `941462c`, `g++ -O3 -fopenmp`, 64 threads on one AMD EPYC 7763 (64 cores) of the GPU node |
 
 Times are medians in milliseconds of the algorithm alone, over 10 fixed sources per graph, with the graph already on
-the GPU: loading and graph construction are excluded. Each chart shows the median time of every framework (bar,
+the GPU (in memory for GAP): loading and graph construction are excluded. Each framework's own timer is used; SYgraph's
+timed region also allocates its frontiers, while Tigr and ADDS allocate and initialise everything before their timer
+starts (`benchmark/README.md` details what each timer measures). Each chart shows the median time of every framework (bar,
 logarithmic axis) and every individual run (dots); hover over or focus a bar to read the time of each run. The table
-under each chart gives the medians and SYgraph's speedup, the other framework's median divided by SYgraph's:
-bold where SYgraph is faster, below 1x where the other framework is.
+under each chart gives the medians and, in parentheses, SYgraph's speedup, the other framework's median divided by
+SYgraph's: bold where SYgraph is faster, below 1x where the other framework is.
 `benchmark/tools/docs_perf.py` writes the charts' data and the tables from a benchmark run.
 
 ## Breadth-first search {#perf_bfs}
 
-Push traversal in all frameworks.
+Push traversal in the GPU frameworks; GAP uses its direction-optimizing BFS, which switches to pull on large
+frontiers. SYgraph is faster than Gunrock and cuGraph on every graph. Tigr is faster than SYgraph on every graph but
+road_usa, where SYgraph is 5.3x faster; GAP, on the CPU, is faster on roadNet-CA, hollywood-2009 and kron_g500-logn21.
+Gunrock's BFS is slower than its SSSP on the road networks because of per-iteration allocations (see
+`benchmark/README.md`).
 
 \htmlonly
 <div class="perf-chart" data-algo="bfs"></div>
 \endhtmlonly
 
 <!-- perf-table:bfs -->
-| Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
+| Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Tigr (ms) | GAP (CPU) (ms) |
 |-------|-----:|-----:|-----:|-----:|-----:|
-| roadNet-CA | 28.1 | 400.9 | 139.4 | **14.3x** | **5.0x** |
-| road_usa | 218.9 | 3,969 | 1,437 | **18.1x** | **6.6x** |
-| hollywood-2009 | 5.9 | 16.2 | 23.9 | **2.8x** | **4.1x** |
-| soc-LiveJournal1 | 6.8 | 14.3 | 22.1 | **2.1x** | **3.2x** |
-| soc-orkut | 6.8 | 16.5 | 25.8 | **2.4x** | **3.8x** |
-| kron_g500-logn21 | 6.2 | 25.8 | 36.3 | **4.2x** | **5.9x** |
-| indochina-2004 | 18.7 | 58.2 | 77.9 | **3.1x** | **4.2x** |
-| soc-twitter-2010 | 34.1 | 94.5 | 210.2 | **2.8x** | **6.2x** |
+| roadNet-CA | 28.1 | 400.9 (**14.3x**) | 139.4 (**5.0x**) | 20.5 (0.73x) | 20.5 (0.73x) |
+| road_usa | 218.9 | 3,969 (**18.1x**) | 1,437 (**6.6x**) | 1,163 (**5.3x**) | 381.4 (**1.7x**) |
+| hollywood-2009 | 5.9 | 16.2 (**2.8x**) | 23.9 (**4.1x**) | 2.7 (0.46x) | 3.6 (0.62x) |
+| soc-LiveJournal1 | 6.8 | 14.3 (**2.1x**) | 22.1 (**3.2x**) | 4.9 (0.71x) | 11.9 (**1.7x**) |
+| soc-orkut | 6.8 | 16.5 (**2.4x**) | 25.8 (**3.8x**) | 5.6 (0.84x) | 8.0 (**1.2x**) |
+| kron_g500-logn21 | 6.2 | 25.8 (**4.2x**) | 36.3 (**5.9x**) | 5.2 (0.83x) | 3.4 (0.55x) |
+| indochina-2004 | 18.7 | 58.2 (**3.1x**) | 77.9 (**4.2x**) | 13.1 (0.70x) | 72.6 (**3.9x**) |
+| soc-twitter-2010 | 34.1 | 94.5 (**2.8x**) | 210.2 (**6.2x**) | 28.3 (0.83x) | 48.2 (**1.4x**) |
 <!-- perf-table:bfs -->
 
 ## Single-source shortest paths {#perf_sssp}
 
-Road networks use the sparse-frontier path of SYgraph (average degree below 8). On soc-LiveJournal1 Gunrock is
-faster than SYgraph; a second run confirmed it.
+Road networks use the sparse-frontier path of SYgraph (average degree below 8). SYgraph is faster than cuGraph on
+every graph and than Gunrock on every graph but soc-LiveJournal1, where Gunrock is faster (a second run on a dedicated
+GPU confirmed it). The specialised GPU solvers are faster on most graphs: Tigr on every graph but road_usa, ADDS on
+six of the eight, by about 4.5x on the road networks, while SYgraph is faster than ADDS on kron_g500-logn21 and
+soc-twitter-2010. SYgraph is faster than GAP on all eight.
 
 \htmlonly
 <div class="perf-chart" data-algo="sssp"></div>
 \endhtmlonly
 
 <!-- perf-table:sssp -->
-| Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Speedup vs Gunrock | Speedup vs cuGraph |
-|-------|-----:|-----:|-----:|-----:|-----:|
-| roadNet-CA | 29.3 | 45.1 | 350.0 | **1.5x** | **11.9x** |
-| road_usa | 234.0 | 411.8 | 2,944 | **1.8x** | **12.6x** |
-| hollywood-2009 | 10.2 | 20.3 | 46.3 | **2.0x** | **4.5x** |
-| soc-LiveJournal1 | 11.5 | 9.2 | 45.4 | 0.80x | **3.9x** |
-| soc-orkut | 15.8 | 21.7 | 51.3 | **1.4x** | **3.2x** |
-| kron_g500-logn21 | 14.4 | 34.9 | 66.5 | **2.4x** | **4.6x** |
-| indochina-2004 | 31.4 | 52.7 | 158.9 | **1.7x** | **5.1x** |
-| soc-twitter-2010 | 63.6 | 137.4 | 305.1 | **2.2x** | **4.8x** |
+| Graph | SYgraph (ms) | Gunrock (ms) | cuGraph (ms) | Tigr (ms) | ADDS (ms) | GAP (CPU) (ms) |
+|-------|-----:|-----:|-----:|-----:|-----:|-----:|
+| roadNet-CA | 29.3 | 45.1 (**1.5x**) | 350.0 (**11.9x**) | 25.4 (0.87x) | 6.5 (0.22x) | 31.9 (**1.1x**) |
+| road_usa | 234.0 | 411.8 (**1.8x**) | 2,944 (**12.6x**) | 1,361 (**5.8x**) | 52.5 (0.22x) | 363.3 (**1.6x**) |
+| hollywood-2009 | 10.2 | 20.3 (**2.0x**) | 46.3 (**4.5x**) | 3.0 (0.29x) | 4.1 (0.40x) | 14.5 (**1.4x**) |
+| soc-LiveJournal1 | 11.5 | 9.2 (0.80x) | 45.8 (**4.0x**) | 5.2 (0.45x) | 6.7 (0.58x) | 30.9 (**2.7x**) |
+| soc-orkut | 15.8 | 21.7 (**1.4x**) | 51.3 (**3.2x**) | 5.9 (0.38x) | 9.0 (0.57x) | 39.7 (**2.5x**) |
+| kron_g500-logn21 | 14.4 | 34.9 (**2.4x**) | 66.5 (**4.6x**) | 5.3 (0.37x) | 18.0 (**1.2x**) | 33.0 (**2.3x**) |
+| indochina-2004 | 31.4 | 52.7 (**1.7x**) | 158.9 (**5.1x**) | 13.8 (0.44x) | 10.7 (0.34x) | 35.3 (**1.1x**) |
+| soc-twitter-2010 | 63.6 | 137.4 (**2.2x**) | 305.1 (**4.8x**) | 30.4 (0.48x) | 94.1 (**1.5x**) | 203.6 (**3.2x**) |
 <!-- perf-table:sssp -->
 
 ## Reproducing the results {#perf_reproduce}

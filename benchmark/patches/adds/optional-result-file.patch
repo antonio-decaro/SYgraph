@@ -1,0 +1,17 @@
+diff --git a/ADDS/ads_int/kernel.cu b/ADDS/ads_int/kernel.cu
+index 9ad937c..927bded 100644
+--- a/ADDS/ads_int/kernel.cu
++++ b/ADDS/ads_int/kernel.cu
+@@ -527,10 +527,10 @@ void gg_main(CSRGraph& hg, CSRGraph& gg) {
+ 	d3 = fopen("/workspace/SSSP/test_bed/result", "a");
+ 	float ave_time = agg_time / RUN_LOOP;
+ 	long long unsigned ave_work = agg_total_work / RUN_LOOP;
+-	fprintf(d3, "%s %.3f %llu\n", hg.file_name, ave_time, ave_work);
++	if (d3) fprintf(d3, "%s %.3f %llu\n", hg.file_name, ave_time, ave_work);
+ 	wl.free();
+ 	cudaFree(work_count);
+-	fclose(d3);
++	if (d3) fclose(d3);
+ 
+ //clean up
+ }

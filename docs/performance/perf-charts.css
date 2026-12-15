@@ -4,6 +4,9 @@
   --perf-c1: #257de0; /* SYgraph */
   --perf-c2: #f47230; /* Gunrock */
   --perf-c3: #00b894; /* cuGraph */
+  --perf-c4: #6a4ce2; /* Tigr */
+  --perf-c5: #ee7fac; /* ADDS */
+  --perf-c6: #008a17; /* GAP */
   --perf-surface: var(--page-background-color, #ffffff);
   --perf-text: var(--page-foreground-color, #191919);
   --perf-text-2: var(--page-secondary-foreground-color, #666666);
@@ -16,11 +19,17 @@ html.dark-mode .perf-chart {
   --perf-c1: #338ced;
   --perf-c2: #e76624;
   --perf-c3: #00a888;
+  --perf-c4: #9887ef;
+  --perf-c5: #e24d8b;
+  --perf-c6: #0aac23;
 }
 
 .perf-c1 { fill: var(--perf-c1); background: var(--perf-c1); }
 .perf-c2 { fill: var(--perf-c2); background: var(--perf-c2); }
 .perf-c3 { fill: var(--perf-c3); background: var(--perf-c3); }
+.perf-c4 { fill: var(--perf-c4); background: var(--perf-c4); }
+.perf-c5 { fill: var(--perf-c5); background: var(--perf-c5); }
+.perf-c6 { fill: var(--perf-c6); background: var(--perf-c6); }
 
 .perf-legend {
   display: flex;
@@ -77,9 +86,9 @@ html.dark-mode .perf-chart {
 .perf-tt-src { color: var(--perf-text-2); }
 .perf-tt-ms { text-align: right; }
 
-/* Datasets chart: one neutral hue, distinct from the three framework colours. */
+/* Datasets chart: one neutral grey, distinct from the framework colours. */
 .perf-datasets {
-  --perf-ds: #6a4ce2;
+  --perf-ds: #8a8a8a;
   --perf-surface: var(--page-background-color, #ffffff);
   --perf-text: var(--page-foreground-color, #191919);
   --perf-text-2: var(--page-secondary-foreground-color, #666666);
@@ -88,7 +97,7 @@ html.dark-mode .perf-chart {
   max-width: 820px;
 }
 
-html.dark-mode .perf-datasets { --perf-ds: #9887ef; }
+html.dark-mode .perf-datasets { --perf-ds: #9c9c9c; }
 
 .perf-ds-note { display: block; margin: 0 0 6px; }
 .perf-ds-dot { fill: var(--perf-ds); fill-opacity: 0.7; stroke: var(--perf-surface); stroke-width: 2; outline: none; }
