@@ -90,7 +90,6 @@ if (SYGRAPH_DOCS)
   set(DOXYGEN_INPUT_FILES "${CMAKE_SOURCE_DIR}/docs/index.md ${CMAKE_SOURCE_DIR}/docs/pages/ ${CMAKE_SOURCE_DIR}/include/")
   # Absolute path: Doxygen runs from the build directory, where a bare "index.md" is not found.
   set(DOXYGEN_MAINPAGE "${CMAKE_SOURCE_DIR}/docs/index.md")
-  set(DOXYGEN_IMAGE_PATH "${CMAKE_SOURCE_DIR}/docs/images/performance")
   # Light-background logo by default; tweaks.css swaps in the dark-background one in dark mode.
   set(DOXYGEN_LOGO_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-light.png")
   set(DOXYGEN_LOGO_DARK_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-dark.png")
@@ -107,7 +106,11 @@ ${CMAKE_SOURCE_DIR}/docs/tweaks.css")
       doxygen-awesome-fragment-copy-button.js
       doxygen-awesome-interactive-toc.js
       doxygen-awesome-paragraph-link.js)
-  set(DOXYGEN_EXTRA_FILES "${DOXYGEN_LOGO_DARK_PATH} ")
+  # The Performance page's interactive charts (loaded by docs/pages/performance.md).
+  set(DOXYGEN_EXTRA_FILES "${DOXYGEN_LOGO_DARK_PATH} \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-charts.js \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-charts.css \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-data.js ")
   set(_awesome_script_tags "")
   foreach(_script IN LISTS _awesome_scripts)
     string(APPEND DOXYGEN_EXTRA_FILES "${_awesome_dir}/${_script} ")
