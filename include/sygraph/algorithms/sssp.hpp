@@ -209,6 +209,7 @@ public:
         visited[vertex] = iter;
         return true;
       });
+      sygraph::Counters::label("filter", iter);
       e2.wait();
 
 #ifdef ENABLE_PROFILING

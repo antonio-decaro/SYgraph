@@ -258,6 +258,7 @@ sygraph::Profiler::addEvent(e_insert, "e_insert");
       while (!in_frontier.empty()) {
 
         e = compute_step();
+        sygraph::Counters::label("compute", iter);
         e.waitAndThrow();
 #ifdef ENABLE_PROFILING
 sygraph::Profiler::addEvent(e, "compute");

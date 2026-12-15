@@ -1,5 +1,5 @@
-// Built with SYGRAPH_ENABLE_COUNTERS (see tests/CMakeLists.txt): checks that the advance load balancers count the
-// vertices, edges and inserts of a launch, and that algorithms label their launches.
+// Built with SYGRAPH_ENABLE_COUNTERS (see tests/CMakeLists.txt): checks that the advance load balancers, filters and
+// compute operators count the work of a launch, and that algorithms label their launches.
 #include "test_utils.hpp"
 
 #include <algorithm>
@@ -87,6 +87,40 @@ int main() {
     assert(total(s, counter::vertices) == n);
     assert(total(s, counter::edges) == csr.getNumNonzeros());
     assert(total(s, counter::inserts) == 0);
+  }
+
+  // Filters and compute count the frontier elements they call their functor on; filters also their inserts/removals.
+  {
+    auto in = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::mlb>(q, graph);
+    auto out = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::mlb>(q, graph);
+    sygraph::tests::insertWhere(q, in, pattern);
+    uint64_t active = 0;
+    uint64_t even = 0;
+    for (size_t v = 0; v < n; ++v) {
+      if (!pattern(v)) { continue; }
+      active++;
+      even += v % 2 == 0 ? 1 : 0;
+    }
+
+    Counters::clear();
+    sygraph::operators::filter::external(graph, in, out, [=](auto v) -> bool { return v % 2 == 0; });
+    Counters::label("filter", 3);
+    sygraph::operators::compute::execute<frontier_view::vertex>(graph, in, [=](auto) {});
+    size_t sum = 0;
+    sygraph::operators::compute::reduce<frontier_view::vertex, sycl::plus<size_t>>(graph, in, sum, [=](auto, auto& acc) {
+      acc += size_t{1};
+    }).waitAndThrow();
+    sygraph::operators::filter::inplace(graph, in, [=](auto v) -> bool { return v % 2 == 0; });
+    const auto& snaps = Counters::snapshots();
+    assert(snaps.size() == 4);
+    assert(snaps[0].op == "filter::external" && snaps[0].label == "filter" && snaps[0].iteration == 3);
+    assert(total(snaps[0], counter::vertices) == active && total(snaps[0], counter::inserts) == even);
+    assert(total(snaps[0], counter::global_atomics) == even && total(snaps[0], counter::edges) == 0);
+    assert(snaps[1].op == "compute::execute" && snaps[1].label == "compute::execute" && snaps[1].iteration == -1);
+    assert(total(snaps[1], counter::vertices) == active);
+    assert(snaps[2].op == "compute::reduce" && total(snaps[2], counter::vertices) == active && sum == active);
+    assert(snaps[3].op == "filter::inplace" && total(snaps[3], counter::vertices) == active);
+    assert(total(snaps[3], counter::removes) == even && total(snaps[3], counter::inserts) == 0);
   }
 
   // A push BFS labels one launch per level, each expanding the vertices of that level once.

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <fstream>
 #include <numeric>
+#include <optional>
 #include <vector>
 
 #include <sygraph/utils/memory.hpp>
@@ -27,10 +28,12 @@ namespace sygraph {
  * Counted only when `SYGRAPH_ENABLE_COUNTERS` is defined (CMake option `SYGRAPH_ENABLE_COUNTERS=ON`).
  */
 enum class counter : uint32_t {
-  vertices,       ///< Input vertices whose edges were expanded, counted on the work-item that owns the vertex.
-  edges,          ///< Edges the work-item visited.
-  inserts,        ///< Edges whose functor returned true and whose result went to the output frontier.
-  global_atomics, ///< Estimated device-scope atomics of those inserts (see CounterDevice::addInsert()).
+  vertices,       ///< Input elements processed: vertices whose edges an advance expanded (on the work-item that owns
+                  ///< the vertex), or frontier elements a filter or compute called its functor on.
+  edges,          ///< Edges the work-item visited (advances).
+  inserts,        ///< Elements inserted into an output frontier: an advance's accepted edges, a filter's kept elements.
+  global_atomics, ///< Estimated device-scope atomics of inserts and removals (see CounterDevice::addInsert()).
+  removes,        ///< Elements removed from a frontier (in-place filter).
   count           ///< Number of counters.
 };
 
@@ -41,6 +44,7 @@ inline const char* counterName(counter c) {
     case counter::edges: return "edges";
     case counter::inserts: return "inserts";
     case counter::global_atomics: return "global_atomics";
+    case counter::removes: return "removes";
     default: return "unknown";
   }
 }
@@ -84,6 +88,12 @@ public:
     }
   }
 
+  /// @brief Counts a removal from a frontier: one `removes` and its device atomic (a fetch-and on the bitmap word).
+  SYCL_EXTERNAL inline void addRemove(const sycl::nd_item<1>& item) const {
+    add(item, counter::removes);
+    add(item, counter::global_atomics);
+  }
+
 private:
   uint32_t* _data = nullptr;
   size_t _items = 0;
@@ -93,7 +103,8 @@ private:
  * @brief Collects the per-work-item counters of the instrumented kernels and summarises them per work-group, and as
  * quantiles per sub-group and work-item.
  *
- * Every advance kernel is instrumented: its launch calls begin(), and its work-items count into the returned view.
+ * Every advance, filter and compute kernel is instrumented: its launch calls begin(), and its work-items count into
+ * the returned view.
  * The counters of a launch are downloaded when the next instrumented kernel is launched, or at flush(), so the caller
  * does not need to wait for the kernel. Algorithms call label() right after a launch to name it and give its
  * iteration; an unlabelled launch keeps the name of its operator.
@@ -137,17 +148,17 @@ public:
    * @brief Starts counting a launch of `global_size` work-items of operator `op`: records the previous launch, then
    * allocates (or reuses) and zeroes the counters. Blocking.
    */
-  static CounterDevice begin(sycl::queue& q, size_t global_size, size_t local_size, const char* op) {
+  static CounterDevice begin(const sycl::queue& q, size_t global_size, size_t local_size, const char* op) {
     flush();
     auto& s = state();
     const size_t needed = global_size * static_cast<size_t>(counter::count);
-    if (s.data != nullptr && (s.capacity < needed || s.queue != &q)) { release(); }
+    if (s.data != nullptr && (s.capacity < needed || *s.queue != q)) { release(); }
     if (s.data == nullptr) {
-      s.data = memory::detail::memoryAlloc<uint32_t, memory::space::device>(needed, q);
+      s.queue = q;
+      s.data = memory::detail::memoryAlloc<uint32_t, memory::space::device>(needed, *s.queue);
       s.capacity = needed;
-      s.queue = &q;
     }
-    q.fill(s.data, 0U, needed).wait();
+    s.queue->fill(s.data, 0U, needed).wait();
     s.pending = Snapshot{};
     s.pending.op = op;
     s.pending.label = op;
@@ -229,7 +240,7 @@ private:
   static constexpr size_t num_counters = static_cast<size_t>(counter::count);
 
   struct State {
-    sycl::queue* queue = nullptr;
+    std::optional<sycl::queue> queue; ///< The queue of the buffer (a copy: operators may pass a temporary).
     uint32_t* data = nullptr;
     size_t capacity = 0;
     size_t launches = 0;
@@ -248,7 +259,7 @@ private:
     if (s.data != nullptr) { memory::detail::releaseUSM(s.data, *s.queue); }
     s.data = nullptr;
     s.capacity = 0;
-    s.queue = nullptr;
+    s.queue.reset();
   }
 
   static Snapshot summarise(Snapshot snap, const uint32_t* data, sycl::queue& q) {
@@ -327,12 +338,13 @@ public:
   SYCL_EXTERNAL inline void add(const sycl::nd_item<1>&, counter, uint32_t = 1) const {}
   template<typename FrontierDevT, typename T>
   SYCL_EXTERNAL inline void addInsert(const sycl::nd_item<1>&, const FrontierDevT&, T) const {}
+  SYCL_EXTERNAL inline void addRemove(const sycl::nd_item<1>&) const {}
 };
 
 /// @brief Disabled counters: every call does nothing.
 class Counters {
 public:
-  static CounterDevice begin(sycl::queue&, size_t, size_t, const char*) { return {}; }
+  static CounterDevice begin(const sycl::queue&, size_t, size_t, const char*) { return {}; }
   static void label(std::string_view, size_t) {}
   static void flush() {}
   static void writeJson(const std::string&) {}
