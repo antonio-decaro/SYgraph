@@ -21,16 +21,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from sygraph_bin import CSRFile  # noqa: E402
 
 ALGOS = ("bfs", "sssp", "bc", "cc", "pr", "kcore", "tc")
+# Algorithms that cuGraph runs only on symmetric graphs.
+SYMMETRIC_ALGOS = ("cc", "kcore", "tc")
 
 
-def build_graph(handle, g, store_transposed):
+def build_graph(handle, g, store_transposed, symmetric):
     offsets = cp.asarray(np.asarray(g.row_offsets, dtype=np.int32))
     indices = cp.asarray(np.asarray(g.column_indices, dtype=np.int32))
     if g.weighted:
         weights = cp.asarray(np.asarray(g.values, dtype=np.float32))
     else:
         weights = cp.ones(g.num_edges, dtype=cp.float32)
-    props = plc.GraphProperties(is_symmetric=not g.directed, is_multigraph=False)
+    props = plc.GraphProperties(is_symmetric=symmetric, is_multigraph=False)
     graph = plc.SGGraph(
         resource_handle=handle,
         graph_properties=props,
@@ -78,8 +80,12 @@ def main():
     args = parser.parse_args()
 
     g = CSRFile(args.graph)
+    # The directed flag of the file is not reliable (symmetric graphs stored as directed): check the edges.
+    symmetric = g.is_symmetric() if args.algo in SYMMETRIC_ALGOS else not g.directed
+    if args.algo in SYMMETRIC_ALGOS and not symmetric:
+        sys.exit(f"{args.algo} needs a symmetric graph in cuGraph: {args.graph} is not symmetric")
     handle = plc.ResourceHandle()
-    graph, *arrays = build_graph(handle, g, store_transposed=(args.algo == "pr"))
+    graph, *arrays = build_graph(handle, g, store_transposed=(args.algo == "pr"), symmetric=symmetric)
     call = make_call(args.algo, handle, graph, arrays, args)
 
     if args.sources:

@@ -4,6 +4,8 @@ Layout: optional 24-byte header (magic, version, flags), then num_rows and nnz a
 (num_rows entries), the column indices and the values (nnz entries each). The arrays use 32-bit types, as written
 by the SYgraph examples (offsets and indices uint32, values float32). Files without the header are directed and
 weighted. The arrays are memory-mapped, so large graphs are not copied until they are used.
+
+The directed flag only records how the file was written: is_symmetric() checks the edges themselves.
 """
 
 import numpy as np
@@ -40,3 +42,14 @@ class CSRFile:
             raise ValueError(f"{path}: expected {pos} bytes, found {raw.size}")
         if int(self.row_offsets[-1]) != nnz:
             raise ValueError(f"{path}: last row offset {int(self.row_offsets[-1])} != nnz {nnz}")
+
+    def is_symmetric(self):
+        """True if every stored edge (u, v) has its reverse (v, u), with the same multiplicity."""
+        n = self.num_vertices
+        rows = np.repeat(np.arange(n, dtype=np.int64), np.diff(np.asarray(self.row_offsets, dtype=np.int64)))
+        cols = np.asarray(self.column_indices, dtype=np.int64)
+        forward = rows * n + cols
+        forward.sort()
+        backward = cols * n + rows
+        backward.sort()
+        return bool(np.array_equal(forward, backward))

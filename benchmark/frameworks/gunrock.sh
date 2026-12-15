@@ -16,7 +16,11 @@ gunrock_version() { git -C "$BENCH_DEPS/gunrock" rev-parse --short HEAD; }
 
 gunrock_run() {
   local algo=$1 graph=$2 log=$3
-  local mtx; mtx=$(bench_mtx "$graph") || return 1
+  # Triangle counting accepts only a symmetric matrix.
+  local mtx; mtx=$(bench_mtx "$graph" "$([[ $algo == tc ]] && echo symmetric)") || {
+    bench_record gunrock "$algo" "$graph" -1 0 "" error
+    return 1
+  }
   local json_dir; json_dir=$(dirname "$log")
   local json_file; json_file="$(basename "$log" .log).json"
 

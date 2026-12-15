@@ -14,6 +14,7 @@ git -C "$src" checkout --quiet "$GUNROCK_COMMIT"
 cmake -S "$src" -B "$src/build" \
   -DCMAKE_BUILD_TYPE=Release \
   -DESSENTIALS_NVIDIA_BACKEND=ON \
+  -DESSENTIALS_AMD_BACKEND=OFF \
   -DCMAKE_CUDA_ARCHITECTURES="$BENCH_CUDA_ARCH"
 cmake --build "$src/build" --parallel "$(nproc)" --target bfs sssp bc pr kcore tc
 echo "Gunrock examples: $src/build/bin"

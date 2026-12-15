@@ -47,12 +47,15 @@ bench_record() {
 }
 
 # Matrix Market copy of a graph, converted once and cached in BENCH_CONVERTED.
+# With a second argument "symmetric", the lower triangle of a symmetric graph as a symmetric matrix.
 bench_mtx() {
-  local mtx=$BENCH_CONVERTED/$1.mtx
+  local suffix="" flags=()
+  [[ ${2:-} == symmetric ]] && suffix=.sym flags=(--symmetric)
+  local mtx=$BENCH_CONVERTED/$1$suffix.mtx
   if [[ ! -f $mtx ]]; then
     mkdir -p "$BENCH_CONVERTED"
-    echo -n " (converting $1 to Matrix Market)" >&2
-    "$BENCH_PYTHON" "$BENCH_DIR/tools/bin2mtx.py" "$(bench_graph_bin "$1")" "$mtx" || return 1
+    echo -n " (converting $1 to Matrix Market${suffix:+, symmetric})" >&2
+    "$BENCH_PYTHON" "$BENCH_DIR/tools/bin2mtx.py" "${flags[@]}" "$(bench_graph_bin "$1")" "$mtx" || return 1
   fi
   echo "$mtx"
 }

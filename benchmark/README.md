@@ -28,13 +28,20 @@ benchmark/work/deps/cugraph-venv/bin/python benchmark/tools/summarize.py benchma
 pinned versions, PageRank parameters, extra SYgraph flags).
 
 Requirements: a SYCL compiler with the CUDA backend for SYgraph (`SYGRAPH_CXX`, default `icpx`), CUDA 12.4 or newer
-and CMake 3.24 or newer for Gunrock, Python 3.10 or newer for cuGraph.
+and CMake 3.24 or newer for Gunrock, Python 3.10 or newer for cuGraph. If the system CUDA is older, point CMake at
+another toolkit with `CUDACXX=<toolkit>/bin/nvcc` when running `setup/gunrock.sh` (a conda environment with
+`cuda-nvcc`, `cuda-cudart-dev` and `cuda-libraries-dev` is enough). `BENCH_WORK` can move the builds, the converted
+graphs and the results to a larger disk: the Matrix Market copies of the largest graphs take tens of GB.
 
 ## Inputs
 
 Graphs are the SYgraph binary CSR files, `$BENCH_DATASETS/<graph>/<graph>.bin`. SYgraph and cuGraph read them
 directly; Gunrock only reads Matrix Market, so `tools/bin2mtx.py` writes a copy into `work/graphs` the first time it
 is needed. The copy keeps every stored edge and weight, so all frameworks process the same graph.
+
+Gunrock's triangle counting and cuGraph's cc, kcore and tc only accept symmetric graphs. For them the edges are checked
+(the directed flag of the binary files is not reliable): Gunrock gets the lower triangle as a symmetric matrix, cuGraph
+a graph marked symmetric. On a graph that is not symmetric these runs are reported as errors.
 
 Each graph has a fixed list of sources in `config.sh`; bfs, sssp and bc use the first `BENCH_NUM_SOURCES`.
 The other algorithms are repeated `BENCH_RUNS` times.
