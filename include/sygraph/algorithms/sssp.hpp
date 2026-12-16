@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
@@ -18,6 +19,7 @@
 #include <sygraph/sync/atomics.hpp>
 #include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/profiler.hpp>
+#include <type_traits>
 #include <vector>
 
 
@@ -139,7 +141,9 @@ public:
    * @throws std::invalid_argument if `delta` is negative.
    */
   void setDelta(weight_t delta) {
-    if (delta < static_cast<weight_t>(0)) { throw std::invalid_argument("SSSP delta must not be negative"); }
+    if constexpr (std::is_signed_v<weight_t>) {
+      if (delta < static_cast<weight_t>(0)) { throw std::invalid_argument("SSSP delta must not be negative"); }
+    }
     _delta = delta;
   }
 
