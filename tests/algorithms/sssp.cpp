@@ -7,7 +7,7 @@ int main() {
   properties.weighted = true;
   auto graph = sygraph::tests::buildGraphFromMatrix(q, sygraph::tests::fixtures::weighted_directed_5, properties);
 
-  sygraph::algorithms::SSSP sssp(graph);
+  sygraph::algorithms::SSSP_BellmanFord sssp(graph);
   uint source = 0;
   sssp.init(source);
   sssp.run();
@@ -27,7 +27,7 @@ int main() {
 
   // Shortest distances larger than the vertex count.
   auto heavy = sygraph::tests::buildGraphFromMatrix(q, sygraph::tests::fixtures::heavy_line_3, {.directed = false, .weighted = true});
-  sygraph::algorithms::SSSP sssp_heavy(heavy);
+  sygraph::algorithms::SSSP_BellmanFord sssp_heavy(heavy);
   sssp_heavy.init(0);
   sssp_heavy.run();
   sygraph::tests::expectEqual(sssp_heavy.getDistances(), std::array<uint, 3>{0, 10, 20});

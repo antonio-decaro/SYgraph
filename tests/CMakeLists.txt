@@ -25,6 +25,7 @@ add_executable(advance_push_semantics operators/advance_push_semantics.cpp)
 add_executable(advance_pull_semantics operators/advance_pull_semantics.cpp)
 add_executable(filter_compute operators/filter_compute.cpp)
 add_executable(filter_compute_semantics operators/filter_compute_semantics.cpp)
+add_executable(filter_compute_sparse operators/filter_compute_sparse.cpp)
 add_executable(intersection_operator operators/intersection.cpp)
 add_executable(bfs_algorithm algorithms/bfs.cpp)
 add_executable(bfs_random algorithms/bfs_random.cpp)
@@ -204,6 +205,12 @@ add_test(
 )
 
 add_test(
+  NAME filter_compute_sparse
+  COMMAND filter_compute_sparse
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(
   NAME intersection_operator
   COMMAND intersection_operator
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -299,6 +306,7 @@ set_tests_properties(
   advance_pull_semantics
   filter_compute_operator
   filter_compute_semantics
+  filter_compute_sparse
   intersection_operator
   bfs_algorithm
   bfs_random

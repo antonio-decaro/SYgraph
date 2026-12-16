@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
   }
 
   // 4. Single-source shortest paths over the edge weights.
-  sygraph::algorithms::SSSP sssp{G};
+  sygraph::algorithms::SSSP_BellmanFord sssp{G};
   sssp.init(source);
   sssp.run();
   auto distances = sssp.getDistances();
@@ -634,7 +634,7 @@ graphs from files, and are the quickest way to benchmark SYgraph on your own dat
 | Executable | Algorithm | Extra options |
 |------------|-----------|---------------|
 | `bfs` | Breadth-first search | `--advance push\|pull\|hybrid`, `--alpha`, `--beta` |
-| `sssp` | Single-source shortest paths | |
+| `sssp` | Single-source shortest paths | `--algorithm bellman-ford\|delta-stepping` (default `bellman-ford`), `--delta` (bucket width of delta-stepping, default 32) |
 | `cc` | Connected components | |
 | `bc` | Betweenness centrality (one source) | |
 | `tc` | Triangle counting | |

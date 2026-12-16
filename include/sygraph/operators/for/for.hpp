@@ -23,7 +23,7 @@ namespace operators {
 /**
  * @brief The compute operator: applies a function, or a reduction, to every element of a frontier.
  *
- * Both functions need an `mlb` frontier and `frontier_view::vertex`.
+ * Both functions accept `mlb` and `sparse` frontiers, with `frontier_view::vertex`.
  */
 namespace compute {
 
@@ -62,7 +62,7 @@ sygraph::Event execute(GraphT& graph,
                        const sygraph::frontier::Frontier<T, FT>& frontier,
                        LambdaT&& functor,
                        frontier::size::frontier_size_t expected_size = frontier::size::fetch_from_memory) {
-  return sygraph::operators::compute::detail::launchBitmapKernel<FW>(graph, frontier, std::forward<LambdaT>(functor), expected_size);
+  return sygraph::operators::compute::detail::launchKernel<FW>(graph, frontier, std::forward<LambdaT>(functor), expected_size);
 }
 
 /**
@@ -107,7 +107,7 @@ sygraph::Event reduce(GraphT& graph,
                       R& accumulator,
                       LambdaT&& function,
                       frontier::size::frontier_size_t expected_size = frontier::size::fetch_from_memory) {
-  return sygraph::operators::compute::detail::launchBitmapReduce<FW, ReductionOperator>(
+  return sygraph::operators::compute::detail::launchReduce<FW, ReductionOperator>(
       graph, frontier, accumulator, std::forward<LambdaT>(function), expected_size);
 }
 

@@ -128,14 +128,14 @@ float ms = e.getRuntime();
 ## Work counters
 
 Build with `-DSYGRAPH_ENABLE_COUNTERS=ON` to see how the work of an operator is spread over the device. Every advance
-load balancer (`workgroup_mapped`, `subgroup_mapped`, `workitem_mapped`, `bucketing`), both filters (`external`,
-`inplace`) and both compute operators (`execute`, `reduce`) then count, for every work-item:
+load balancer (`workgroup_mapped`, `subgroup_mapped`, `workitem_mapped`, `bucketing`), the three filters (`external`,
+`split`, `inplace`) and both compute operators (`execute`, `reduce`) then count, for every work-item:
 
 | Counter | What it counts |
 |---------|----------------|
 | `vertices` | Advances: input vertices whose edges were expanded, on the work-item that owns the vertex. Filters and compute: frontier elements the functor was called on. |
 | `edges` | Edges the work-item visited (advances only). |
-| `inserts` | Elements inserted into the output frontier: an advance's accepted edges, an external filter's kept elements. |
+| `inserts` | Elements inserted into the output frontier: an advance's accepted edges, the elements an `external` or `split` filter writes. |
 | `global_atomics` | Estimated device atomics of the inserts and removals: none when the bit is already set (MLB, sparse), one fetch-or on the bitmap word, one more when a sparse frontier lists the element, one fetch-and per removal. |
 | `removes` | Elements an in-place filter removed. |
 
@@ -144,7 +144,8 @@ work-item, and the full rows of the busiest and a median work-group. Without the
 to nothing, and the `sygraph::Counters` functions do nothing, so code that calls them needs no `#ifdef`.
 
 The algorithms name each launch with its step and iteration (`push`/`pull` per BFS level, `advance` and `filter` per
-SSSP iteration, `forward`/`backward` per BC depth, `compute` and `push` per k-core round, and so on).
+Bellman-Ford SSSP iteration, `advance` and `split` in delta-stepping SSSP, `forward`/`backward` per BC depth,
+`compute` and `push` per k-core round, and so on).
 The intersection operator has no kernel of its own (it calls the frontier set operations), so it is not counted. In your own code, call `label()` right after the
 launch; an unlabelled launch keeps its operator's name:
 
