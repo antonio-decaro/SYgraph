@@ -39,12 +39,12 @@ while (!in.empty()) {
 - **Header-only**: include `<sygraph/sygraph.hpp>` and link the `sygraph` CMake target.
 - **Core primitives**:
   - `Advance`: traverses the edges of a frontier, in push or pull direction, with several load-balancing strategies.
-  - `Filter`: selects vertices of a frontier with a predicate.
+  - `Filter`: selects vertices of a frontier with a predicate, or splits them between two frontiers.
   - `Compute`: applies a function, or a reduction, over the vertices of a frontier.
   - `Intersection`: intersects frontiers; adjacency-list intersection supports triangle counting.
 - **Kernel fusion**: user lambdas are compiled into the primitives' kernels, so traversal and per-edge work run in one launch.
 - **Optimized frontiers**: a multi-level bitmap frontier keeps sparse iterations cheap and balances work across sub-groups.
-- **Built-in algorithms**: BFS (push, pull, direction-optimising), SSSP (Bellman-Ford, delta-stepping), connected components, betweenness centrality, triangle counting, PageRank and k-core decomposition.
+- **Built-in algorithms**: BFS (push, pull, direction-optimising), SSSP (Bellman-Ford and delta-stepping), connected components, betweenness centrality, triangle counting, PageRank and k-core decomposition.
 
 ## Documentation
 

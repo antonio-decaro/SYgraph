@@ -159,6 +159,7 @@ lambda), launches one SYCL kernel, and returns a @ref sygraph::Event "sygraph::E
 | `advance::frontier` | `bool(src, dst, edge, weight)` | Visits the edges of the active vertices; `true` activates a vertex in the output frontier. |
 | `advance::vertices` | `bool(src, dst, edge, weight)` | Same, over all the vertices of the graph. |
 | `filter::external` | `bool(v)` | Copies to the output frontier the active vertices for which the functor returns `true`. |
+| `filter::split` | `bool(v)` | Copies the active vertices to one of two output frontiers, depending on the functor's result. |
 | `filter::inplace` | `bool(v)` | Removes from the frontier the vertices for which the functor returns `true`. |
 | `compute::execute` | `void(v)` | Runs the functor once per active vertex. |
 | `compute::reduce` | `void(v, acc)` | Reduces a value over the active vertices. |
