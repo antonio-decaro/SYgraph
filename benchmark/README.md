@@ -69,7 +69,10 @@ Only the algorithm, with the graph already on the GPU. Loading, conversion and g
 - cuGraph: wall clock around the pylibcugraph call, with a device synchronisation on both sides. One process per
   algorithm and graph, after an untimed warm-up run.
 
-- Tigr: "Processing finished in", a host timer around its iteration loop. One process per source.
+- Tigr: its virtual-node transformation of the graph ("Transformation finished in", added by `patches/tigr/`) plus
+  "Processing finished in", a host timer around its iteration loop. One process per source. The transformation is
+  preprocessing that Tigr needs before every traversal, so it is counted; the copy of the transformed graph to the GPU
+  is not, like the graph upload of the other frameworks.
 - ADDS: "Measured time for sample", a CUDA-event timer around its delta estimation and the SSSP. One process per
   source; ADDS runs each source 8 times, and the time recorded is the median of the last 7. ADDS occasionally hangs (the same
   source completes when run again), so each run gets `ADDS_TIMEOUT` seconds and up to `ADDS_ATTEMPTS` attempts; the
@@ -112,4 +115,8 @@ through `bench_exec` and reports each timing with `bench_record`; see `framework
 
 ## Other studies
 
-`studies/bfs-hybrid-sweep.sh` sweeps the alpha and beta thresholds of the hybrid BFS.
+`studies/bfs-hybrid-sweep.sh` sweeps the alpha and beta thresholds of SYgraph's hybrid BFS (grid in `HYBRID_ALPHAS` and
+`HYBRID_BETAS`, the first `HYBRID_NUM_SOURCES` sources of each graph), with push-only and pull-only BFS from the same
+sources as references, one process per run. It writes `hybrid.csv`
+(`graph,source,mode,alpha,beta,time_ms,iterations,pull_steps,status`) and `logs/sygraph-hybrid/<graph>.log`;
+`tools/docs_perf.py --hybrid <dir>` turns it into the heatmaps and the table of the Performance page.

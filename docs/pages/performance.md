@@ -13,6 +13,7 @@ every algorithm and graph (see @ref perf_reproduce).
 \htmlonly
 <link rel="stylesheet" href="perf-charts.css">
 <script src="perf-data.js"></script>
+<script src="perf-hybrid.js"></script>
 <script src="perf-charts.js"></script>
 \endhtmlonly
 
@@ -56,7 +57,8 @@ focus a dot for the description of the graph.
 Times are medians in milliseconds of the algorithm alone, over 10 fixed sources per graph, with the graph already on
 the GPU (in memory for GAP): loading and graph construction are excluded. Each framework's own timer is used; SYgraph's
 timed region also allocates its frontiers, while Tigr and ADDS allocate and initialise everything before their timer
-starts (`benchmark/README.md` details what each timer measures). Each chart shows the median time of every framework (bar,
+starts. Tigr's time includes its virtual-node transformation of the graph, the preprocessing it runs before every
+traversal (`benchmark/README.md` details what each timer measures). Each chart shows the median time of every framework (bar,
 logarithmic axis) and every individual run (dots); hover over or focus a bar to read the time of each run. The table
 under each chart gives the medians and, in parentheses, SYgraph's speedup, the other framework's median divided by
 SYgraph's: bold where SYgraph is faster, below 1x where the other framework is.
@@ -112,6 +114,32 @@ soc-twitter-2010. SYgraph is faster than GAP on all eight.
 | soc-twitter-2010 | 63.6 | 137.4 (**2.2x**) | 305.1 (**4.8x**) | 30.4 (0.48x) | 94.1 (**1.5x**) | 203.6 (**3.2x**) |
 <!-- perf-table:sssp -->
 
+## Hybrid breadth-first search {#perf_hybrid}
+
+SYgraph's BFS can also run direction-optimizing (`bfs_direction::hybrid`): it pushes from the frontier while the
+frontier is small, switches to pulling into the unvisited vertices when the frontier's out-edges exceed the unexplored
+edges divided by α, and switches back to push when the frontier holds fewer than n / β vertices and is shrinking. The
+heatmaps sweep both thresholds on every graph, with 10 fixed sources per graph and one run per pair and source. Each
+cell is coloured by the speedup of that pair over push-only BFS from the same sources, blue where the hybrid is faster
+and orange where it is slower; the best pair of each graph is outlined, and the dashed cell is the pair with the best
+geometric-mean speedup over all graphs. Hover over a cell, or focus a heatmap and move with the arrow keys, for the time
+of every run and the number of levels that pulled.
+
+This sweep ran on an NVIDIA V100S, not on the A100 of the sections above, and its times are the sum of the durations of
+the BFS kernels measured by SYgraph's profiler (`-V` in the bfs example) rather than the wall-clock time of the run: they
+are not comparable with the tables above, and the speedups are relative to push BFS in the same sweep. On the
+scale-free graphs the hybrid BFS is faster than push for most pairs, with small α (switch to pull early) doing best; many
+neighbouring pairs are within run-to-run noise of each other, so the best pair of a graph is less meaningful than the
+region around it. On the road networks every pair is slower than push: their frontiers never grow large enough for
+pulling to pay off, and the per-level bookkeeping of the hybrid costs more than it saves.
+
+\htmlonly
+<div class="perf-hybrid"></div>
+\endhtmlonly
+
+<!-- perf-table:hybrid -->
+<!-- perf-table:hybrid -->
+
 ## Reproducing the results {#perf_reproduce}
 
 ```sh
@@ -121,6 +149,9 @@ BENCH_ALGOS="bfs sssp" benchmark/run.sh   # every framework x graph, for the alg
 benchmark/work/deps/cugraph-venv/bin/python benchmark/tools/summarize.py benchmark/work/results/<run>
 # Update this page: charts' data, datasets and tables
 benchmark/work/deps/cugraph-venv/bin/python benchmark/tools/docs_perf.py benchmark/work/results/<run> "$BENCH_DATASETS"
+# Hybrid BFS: sweep alpha and beta, then update the heatmaps and their table
+benchmark/studies/bfs-hybrid-sweep.sh -o benchmark/work/results/<sweep>
+benchmark/work/deps/cugraph-venv/bin/python benchmark/tools/docs_perf.py --hybrid benchmark/work/results/<sweep>
 ```
 
 `benchmark/README.md` describes the settings, what each framework's timer measures and the differences between the

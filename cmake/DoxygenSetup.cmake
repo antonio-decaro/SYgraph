@@ -110,7 +110,8 @@ ${CMAKE_SOURCE_DIR}/docs/tweaks.css")
   set(DOXYGEN_EXTRA_FILES "${DOXYGEN_LOGO_DARK_PATH} \
 ${CMAKE_SOURCE_DIR}/docs/performance/perf-charts.js \
 ${CMAKE_SOURCE_DIR}/docs/performance/perf-charts.css \
-${CMAKE_SOURCE_DIR}/docs/performance/perf-data.js ")
+${CMAKE_SOURCE_DIR}/docs/performance/perf-data.js \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-hybrid.js ")
   set(_awesome_script_tags "")
   foreach(_script IN LISTS _awesome_scripts)
     string(APPEND DOXYGEN_EXTRA_FILES "${_awesome_dir}/${_script} ")

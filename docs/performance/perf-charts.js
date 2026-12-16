@@ -8,6 +8,11 @@
  *
  * Into <div class="perf-datasets"></div> it draws the graphs of the benchmark: average degree against BFS depth, one
  * dot per graph sized by its edge count. Hovering or focusing a dot shows the description and statistics of the graph.
+ *
+ * Into <div class="perf-hybrid"></div> it draws the hybrid BFS sweep (perf-hybrid.js, window.SYGRAPH_HYBRID): one
+ * heatmap per graph, alpha across and beta down, each cell coloured by the speedup of that pair over push-only BFS on a
+ * diverging scale (grey at 1x). The best pair of each graph is outlined, the best pair over all graphs dashed.
+ * Hovering a cell, or focusing a heatmap and moving with the arrow keys, shows the times of every run of that pair.
  */
 (function () {
   "use strict";
@@ -311,6 +316,226 @@
     });
   }
 
+
+  // ---- Hybrid BFS sweep -------------------------------------------------------------------------------------------
+
+  var HY_LIMIT = 4;  // the colour scale saturates at 4x faster or slower than push
+
+  function hexToRgb(hex) {
+    hex = hex.trim().replace("#", "");
+    return [0, 2, 4].map(function (i) { return parseInt(hex.substr(i, 2), 16); });
+  }
+
+  // Diverging colour of a speedup: grey at 1x, towards the "faster" hue above and the "slower" hue below.
+  function speedupColor(v, pal) {
+    var t = Math.max(-1, Math.min(1, Math.log(v) / Math.log(HY_LIMIT)));
+    var end = t >= 0 ? pal.faster : pal.slower;
+    var a = Math.abs(t);
+    var c = pal.mid.map(function (m, i) { return Math.round(m + (end[i] - m) * a); });
+    return "rgb(" + c.join(",") + ")";
+  }
+
+  function compact(v) {
+    var n = Number(v);
+    if (n >= 1e6) return n / 1e6 + "M";
+    if (n >= 1e3) return n / 1e3 + "k";
+    return String(v);
+  }
+
+  function speedText(v) {
+    return v >= 1 ? v.toFixed(2) + "x faster than push" : (1 / v).toFixed(2) + "x slower than push";
+  }
+
+  function hybridStats(runs, key) {
+    var r = runs[key];
+    if (!r || !r.length) return null;
+    return {
+      runs: r,
+      median: median(r.map(function (x) { return x[1]; })),
+      pulls: median(r.map(function (x) { return x[2]; })),
+      iters: median(r.map(function (x) { return x[3]; }))
+    };
+  }
+
+  function drawHybrid(container, hy) {
+    container.textContent = "";
+    var style = getComputedStyle(container);
+    var pal = {
+      faster: hexToRgb(style.getPropertyValue("--perf-faster")),
+      slower: hexToRgb(style.getPropertyValue("--perf-slower")),
+      mid: hexToRgb(style.getPropertyValue("--perf-mid"))
+    };
+    var defKey = hy.overall ? hy.overall[0] + "," + hy.overall[1] : null;
+
+    // Legend: colour scale and outline marks, one row above the heatmaps.
+    var legend = html("div", "perf-legend perf-hy-legend", container);
+    var scale = html("span", "perf-legend-item", legend);
+    html("span", "perf-hy-scale-label", scale, (HY_LIMIT) + "x slower");
+    var bar = html("span", "perf-hy-scale", scale);
+    var stops = [];
+    for (var i = 0; i <= 8; i++) {
+      var v = Math.pow(HY_LIMIT, -1 + i / 4);
+      stops.push(speedupColor(v, pal) + " " + (i * 12.5) + "%");
+    }
+    bar.style.background = "linear-gradient(to right, " + stops.join(", ") + ")";
+    html("span", "perf-hy-scale-label", scale, HY_LIMIT + "x faster than push");
+    var best = html("span", "perf-legend-item", legend);
+    html("span", "perf-hy-mark perf-hy-mark-best", best);
+    html("span", "", best, "best pair");
+    if (defKey) {
+      var def = html("span", "perf-legend-item", legend);
+      html("span", "perf-hy-mark perf-hy-mark-default", def);
+      html("span", "", def, "best pair overall (α=" + compact(hy.overall[0]) + ", β=" + compact(hy.overall[1]) + ")");
+    }
+
+    var grid = html("div", "perf-hy-grid", container);
+    var tooltip = html("div", "perf-tooltip", container);
+    tooltip.hidden = true;
+
+    var na = hy.alphas.length, nb = hy.betas.length;
+    var width = container.clientWidth || 720;
+    var cols = width >= 760 ? 4 : width >= 380 ? 2 : 1;
+    var panelW = Math.floor((width - (cols - 1) * 12) / cols);
+    var left = 34, top = 4, bottom = 30;
+    var cell = Math.max(10, Math.floor((panelW - left - 4) / na));
+    var plotW = cell * na, plotH = cell * nb;
+    var height = top + plotH + bottom;
+
+    hy.graphs.forEach(function (g) {
+      var runs = hy.runs[g];
+      var push = hybridStats(runs, "push");
+      var pull = hybridStats(runs, "pull");
+      var bestKey = null, bestMs = Infinity;
+      hy.alphas.forEach(function (a) {
+        hy.betas.forEach(function (b) {
+          var s = hybridStats(runs, a + "," + b);
+          if (s && s.median < bestMs) { bestMs = s.median; bestKey = a + "," + b; }
+        });
+      });
+
+      var panel = html("div", "perf-hy-panel", grid);
+      panel.style.width = panelW + "px";
+      html("div", "perf-hy-title", panel, g);
+      var sub = bestKey && push
+        ? "best α=" + compact(bestKey.split(",")[0]) + ", β=" + compact(bestKey.split(",")[1]) + " · " +
+          (push.median / bestMs).toFixed(2) + "x"
+        : "";
+      html("div", "perf-hy-sub", panel, sub);
+
+      var root = svg("svg", { width: left + plotW + 4, height: height, class: "perf-svg perf-hy-svg", tabindex: 0 }, panel);
+      root.setAttribute("aria-label", g + " hybrid BFS heatmap, " + sub + ". Use the arrow keys to read each pair.");
+      function cx(ai) { return left + ai * cell; }
+      function cy(bi) { return top + bi * cell; }
+
+      var rects = {};
+      hy.alphas.forEach(function (a, ai) {
+        hy.betas.forEach(function (b, bi) {
+          var key = a + "," + b, s = hybridStats(runs, key);
+          var attrs = { x: cx(ai) + 1, y: cy(bi) + 1, width: cell - 2, height: cell - 2, rx: 2, class: "perf-hy-cell" };
+          if (s && push) attrs.fill = speedupColor(push.median / s.median, pal);
+          else attrs["class"] += " perf-hy-empty";
+          rects[key] = svg("rect", attrs, root);
+        });
+      });
+      // Outlines on top of the cells: default dashed, best solid.
+      function outline(key, cls) {
+        var p = key.split(","), ai = hy.alphas.indexOf(p[0]), bi = hy.betas.indexOf(p[1]);
+        if (ai < 0 || bi < 0) return;
+        svg("rect", { x: cx(ai) + 1, y: cy(bi) + 1, width: cell - 2, height: cell - 2, rx: 2, class: cls }, root);
+      }
+      if (defKey) outline(defKey, "perf-hy-default");
+      if (bestKey) outline(bestKey, "perf-hy-best");
+      var cursor = svg("rect", { width: cell, height: cell, rx: 3, class: "perf-hy-cursor" }, root);
+      cursor.style.display = "none";
+
+      // Axes: alpha below, beta on the left (every other label when cells are small).
+      var every = cell < 18 ? 2 : 1;
+      hy.alphas.forEach(function (a, ai) {
+        if (ai % every) return;
+        svg("text", { x: cx(ai) + cell / 2, y: top + plotH + 11, class: "perf-tick perf-hy-tick", "text-anchor": "middle" }, root)
+          .textContent = compact(a);
+      });
+      hy.betas.forEach(function (b, bi) {
+        if (bi % every) return;
+        svg("text", { x: left - 4, y: cy(bi) + cell / 2, class: "perf-tick perf-hy-tick", "text-anchor": "end", "dominant-baseline": "middle" }, root)
+          .textContent = compact(b);
+      });
+      svg("text", { x: left + plotW / 2, y: height - 4, class: "perf-tick", "text-anchor": "middle" }, root).textContent = "α";
+      svg("text", { x: 6, y: top + plotH / 2, class: "perf-tick", "text-anchor": "middle", "dominant-baseline": "middle" }, root)
+        .textContent = "β";
+
+      var active = null;
+      function show(ai, bi, px, py) {
+        var key = hy.alphas[ai] + "," + hy.betas[bi];
+        var s = hybridStats(runs, key);
+        active = [ai, bi];
+        cursor.setAttribute("x", cx(ai));
+        cursor.setAttribute("y", cy(bi));
+        cursor.style.display = "";
+        fillHybrid(tooltip, g, hy.alphas[ai], hy.betas[bi], s, push, pull, key === bestKey, key === defKey);
+        tooltip.hidden = false;
+        var box = container.getBoundingClientRect();
+        var pbox = root.getBoundingClientRect();
+        var x = pbox.left - box.left + (px === undefined ? cx(ai) + cell : px);
+        var y = pbox.top - box.top + (py === undefined ? cy(bi) + cell : py);
+        var l = x + 14 + tooltip.offsetWidth > box.width ? x - 14 - tooltip.offsetWidth : x + 14;
+        tooltip.style.left = Math.max(0, l) + "px";
+        tooltip.style.top = Math.max(0, Math.min(y + 14, box.height - tooltip.offsetHeight - 4)) + "px";
+      }
+      function hide() {
+        tooltip.hidden = true;
+        cursor.style.display = "none";
+        active = null;
+      }
+      function cellAt(ev) {
+        var r = root.getBoundingClientRect();
+        var px = ev.clientX - r.left, py = ev.clientY - r.top;
+        var ai = Math.floor((px - left) / cell), bi = Math.floor((py - top) / cell);
+        if (ai < 0 || bi < 0 || ai >= na || bi >= nb) return null;
+        return [ai, bi, px, py];
+      }
+      root.addEventListener("pointermove", function (ev) {
+        var c = cellAt(ev);
+        if (c) show(c[0], c[1], c[2], c[3]); else hide();
+      });
+      root.addEventListener("pointerleave", hide);
+      root.addEventListener("focus", function () {
+        var start = (bestKey || defKey || hy.alphas[0] + "," + hy.betas[0]).split(",");
+        show(Math.max(0, hy.alphas.indexOf(start[0])), Math.max(0, hy.betas.indexOf(start[1])));
+      });
+      root.addEventListener("blur", hide);
+      root.addEventListener("keydown", function (ev) {
+        if (!active) return;
+        var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+        if (!d) return;
+        ev.preventDefault();
+        show(Math.min(na - 1, Math.max(0, active[0] + d[0])), Math.min(nb - 1, Math.max(0, active[1] + d[1])));
+      });
+    });
+  }
+
+  function fillHybrid(tooltip, graph, alpha, beta, s, push, pull, isBest, isDefault) {
+    tooltip.textContent = "";
+    var head = html("div", "perf-tt-head", tooltip);
+    html("span", "", head, graph + " · α=" + compact(alpha) + ", β=" + compact(beta) +
+         (isBest ? " · best" : "") + (isDefault ? " · best overall" : ""));
+    if (!s) {
+      html("div", "perf-tt-sub", tooltip, "no successful run");
+      return;
+    }
+    html("div", "perf-tt-value", tooltip, formatMs(s.median));
+    var lines = [];
+    if (push) lines.push(speedText(push.median / s.median) + " (" + formatMs(push.median) + ")");
+    if (pull) lines.push("pull only: " + formatMs(pull.median));
+    lines.push("pull on " + s.pulls + " of " + s.iters + " levels (median)");
+    lines.forEach(function (t) { html("div", "perf-tt-sub perf-tt-line", tooltip, t); });
+    var list = html("div", "perf-tt-runs", tooltip);
+    s.runs.forEach(function (r) {
+      html("span", "perf-tt-src", list, "src " + r[0]);
+      html("span", "perf-tt-ms", list, formatMs(r[1]));
+    });
+  }
+
   function watch(el, render) {
     render();
     if (window.ResizeObserver) {
@@ -322,6 +547,12 @@
   }
 
   function init() {
+    var hybrid = window.SYGRAPH_HYBRID;
+    if (hybrid) {
+      Array.prototype.forEach.call(document.querySelectorAll(".perf-hybrid"), function (el) {
+        watch(el, function () { drawHybrid(el, hybrid); });
+      });
+    }
     var data = window.SYGRAPH_PERF;
     if (!data) return;
     if (data.datasets) {
