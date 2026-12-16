@@ -128,9 +128,10 @@ of every run and the number of levels that pulled.
 This sweep ran on an NVIDIA V100S, not on the A100 of the sections above, and its times are the sum of the durations of
 the BFS kernels measured by SYgraph's profiler (`-V` in the bfs example) rather than the wall-clock time of the run: they
 are not comparable with the tables above, and the speedups are relative to push BFS in the same sweep. On the
-scale-free graphs the hybrid BFS is faster than push for most pairs, with small α (switch to pull early) doing best; many
-neighbouring pairs are within run-to-run noise of each other, so the best pair of a graph is less meaningful than the
-region around it. On the road networks every pair is slower than push: their frontiers never grow large enough for
+scale-free graphs the best pairs are 1.1x to 2.6x faster than push, nearly all with α = 1 or 5, which pull only on the
+largest frontiers; on indochina-2004, a web graph with a long tail of levels, pulling earlier is up to several times
+slower than push. Many neighbouring pairs are within run-to-run noise of each other, so the best pair of a graph is
+less meaningful than the region around it. On the road networks every pair is slower than push: their frontiers never grow large enough for
 pulling to pay off, and the per-level bookkeeping of the hybrid costs more than it saves.
 
 \htmlonly
