@@ -44,7 +44,7 @@ while (!in.empty()) {
   - `Intersection`: intersects frontiers; adjacency-list intersection supports triangle counting.
 - **Kernel fusion**: user lambdas are compiled into the primitives' kernels, so traversal and per-edge work run in one launch.
 - **Optimized frontiers**: a multi-level bitmap frontier keeps sparse iterations cheap and balances work across sub-groups.
-- **Built-in algorithms**: BFS (push, pull, direction-optimising), SSSP, connected components, betweenness centrality, triangle counting, PageRank and k-core decomposition.
+- **Built-in algorithms**: BFS (push, pull, direction-optimising), SSSP (Bellman-Ford, delta-stepping), connected components, betweenness centrality, triangle counting, PageRank and k-core decomposition.
 
 ## Documentation
 

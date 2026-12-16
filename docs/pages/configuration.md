@@ -144,7 +144,8 @@ work-item, and the full rows of the busiest and a median work-group. Without the
 to nothing, and the `sygraph::Counters` functions do nothing, so code that calls them needs no `#ifdef`.
 
 The algorithms name each launch with its step and iteration (`push`/`pull` per BFS level, `advance` and `filter` per
-SSSP iteration, `forward`/`backward` per BC depth, `compute` and `push` per k-core round, and so on).
+Bellman-Ford iteration, `advance` and `split` per delta-stepping step, `forward`/`backward` per BC depth, `compute`
+and `push` per k-core round, and so on).
 The intersection operator has no kernel of its own (it calls the frontier set operations), so it is not counted. In your own code, call `label()` right after the
 launch; an unlabelled launch keeps its operator's name:
 

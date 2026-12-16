@@ -33,7 +33,7 @@ no frontier", and `none` means "no output frontier".
 | `frontier_type` | Status | Description |
 |-----------------|--------|-------------|
 | `mlb` (default) | **Recommended** | Multi-level bitmap. Supported by every operator except `intersection`. |
-| `sparse` | For high-diameter graphs | List of the elements plus a flat bitmap. Per-level costs proportional to the frontier. Push `advance` only; no `remove`. |
+| `sparse` | For high-diameter graphs | List of the elements plus a flat bitmap. Per-level costs proportional to the frontier. Push `advance`, `filter::external`, `filter::split` and `compute`; no `remove`, so no `filter::inplace`. |
 | `bitmap` | Deprecated | Single-level bitmap. Required only by `intersection::execute`. |
 
 ### How the multi-level bitmap works
@@ -67,10 +67,10 @@ idle. The `sparse` frontier keeps a **list** of its elements next to a flat bitm
   without waiting.
 
 On scale-free graphs, whose middle levels insert millions of vertices, listing every insert costs more than it saves:
-use `mlb` there. The push BFS picks the frontier type by the graph's average degree.
+use `mlb` there. The push BFS and both SSSP algorithms pick the frontier type by the graph's average degree.
 
-Frontier types can be mixed where an operator only inserts into its output: e.g. a push advance can read a `sparse`
-frontier and write into an `mlb` one. The device views of all frontier types satisfy
+Frontier types can be mixed where an operator only inserts into its output: e.g. a push advance or a filter can read a
+`sparse` frontier and write into an `mlb` one. The device views of all frontier types satisfy
 `sygraph::frontier::ElementFrontierDevice` (`insert(v)` and `check(v)`).
 
 ### Set operations

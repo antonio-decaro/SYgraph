@@ -167,8 +167,8 @@ spread over work-items:
 | `automatic` | `subgroup_mapped` for push advances over a `sparse` frontier when the graph's average degree is below `automatic_degree_threshold` (8), `workgroup_mapped` otherwise. | push, pull, pull_all | any |
 
 `workgroup_mapped` also accepts a `sparse` input (one work-item per listed vertex); `bucketing` does not. Most built-in
-algorithms use `workgroup_mapped`; the push BFS on low-degree graphs uses `automatic` over `sparse` frontiers. Try
-`bucketing` on graphs whose degree distribution is extremely skewed.
+algorithms use `workgroup_mapped`; the push BFS and both SSSP algorithms on low-degree graphs use `automatic` over
+`sparse` frontiers. Try `bucketing` on graphs whose degree distribution is extremely skewed.
 
 A push loop over `sparse` frontiers, as in the BFS:
 
@@ -207,7 +207,7 @@ Clears `out`, then inserts every active vertex of `in` for which the predicate r
 and `out` may have another type than `in`.
 
 ```cpp
-// Keep only the vertices not yet visited in this iteration (SSSP uses this to deduplicate).
+// Keep only the vertices not yet visited in this iteration (SSSP_BellmanFord uses this to deduplicate MLB frontiers).
 // Note: `out` is the input here.
 ops::filter::external(G, out, in, [=](auto v) -> bool {
   if (visited[v] == iter) return false;
@@ -279,8 +279,9 @@ sygraph::Event reduce(GraphT& graph, const Frontier& frontier, R& accumulator, L
 
 Reduces over the active vertices with a SYCL reduction. `ReductionOperator` is one of `sycl::plus<R>`,
 `sycl::multiplies<R>`, `sycl::minimum<R>` or `sycl::maximum<R>`. The functor receives the vertex and a SYCL reducer,
-and contributes with `acc.combine(x)` (or `acc += x` for `plus`). The initial value of `accumulator` takes part in
-the reduction, and it holds the result after the event completes.
+and contributes with `acc.combine(x)` (or `acc += x` for `plus`). `x` must have the reducer's type `R`: cast the
+vertex when it differs, e.g. `acc += static_cast<uint64_t>(v)` with `sycl::plus<uint64_t>` and 32-bit vertices. The
+initial value of `accumulator` takes part in the reduction, and it holds the result after the event completes.
 
 ```cpp
 // Total out-degree of the frontier (hybrid BFS uses this to choose between push and pull).
@@ -330,7 +331,7 @@ inside an advance functor.
 ## Fusing work into operators
 
 Because the functor body is compiled into the operator's kernel, put as much per-element work as possible inside it.
-In SSSP, the relaxation is the advance functor:
+In `SSSP_BellmanFord`, the relaxation is the advance functor:
 
 ```cpp
 ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, frontier_view::vertex>(

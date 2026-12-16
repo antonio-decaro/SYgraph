@@ -101,7 +101,7 @@ sssp->run();
 
 `SSSP_BellmanFord` is a frontier-based, label-correcting algorithm (parallel Bellman-Ford). Each iteration relaxes the
 out-edges of the vertices whose distance improved, using an atomic minimum; the improved vertices form the next
-frontier.
+frontier. It is the default of the `sssp` example and the algorithm behind the SSSP numbers on @ref performance.
 
 `SSSP_DeltaStepping` is the near-far variant of delta-stepping. Only the vertices whose distance is below the current
 threshold are relaxed; the advance sends the others to a far pile. When none is left below the threshold, the next
@@ -112,7 +112,12 @@ bucket starts at the smallest distance in the far pile (`compute::reduce`), the 
 Delta-stepping relaxes fewer edges than Bellman-Ford when the weights vary. With unit weights Bellman-Ford already
 relaxes each vertex once, so delta-stepping only adds the bucket bookkeeping. A small delta means many small buckets; a
 large one approaches Bellman-Ford. A common starting point is the average weight times the warp width (32), divided
-by the average degree.
+by the average degree. On a V100S, with unit weights, delta-stepping with delta 32 was 11–13% faster than
+Bellman-Ford on soc-LiveJournal1 and hollywood-2009, and 10% slower on road networks (30% with delta 8).
+
+Both algorithms run on `sparse` frontiers with the `automatic` load balancer when the graph's average degree is below
+8, as in road networks, and on `mlb` frontiers otherwise (see @ref frontiers). As for BFS, create the queue with
+`sycl::property::queue::in_order()`: the sparse Bellman-Ford loop then waits only for its loop condition.
 
 - Distances have the graph's weight type. Edge weights should be non-negative.
 - `unreachable()` is `std::numeric_limits<weight_t>::max()`.
