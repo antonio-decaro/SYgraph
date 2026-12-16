@@ -28,11 +28,11 @@ jobs:
       matrix:
         include:
           - bitmap_size: 32
-            cu_size: 512
-          # The CPU device reports a sub-group size of 4, so 64-bit bitmaps with the default CU_SIZE
+            wg_size: 512
+          # The CPU device reports a sub-group size of 4, so 64-bit bitmaps with the default work-group size
           # would request work-groups whose local memory exceeds what the device provides.
           - bitmap_size: 64
-            cu_size: 128
+            wg_size: 128
     defaults:
       run:
         shell: bash -el {0}
@@ -40,6 +40,8 @@ jobs:
       # Fail instead of silently skipping when no SYCL device is found.
       SYGRAPH_TEST_REQUIRE_DEVICE: "1"
       ONEAPI_DEVICE_SELECTOR: "opencl:cpu"
+      # Work-group size the tests run with (see makeQueue in tests/include/test_utils.hpp).
+      SYGRAPH_TEST_WG_SIZE: ${{ matrix.wg_size }}
     steps:
       - uses: actions/checkout@v4
 
@@ -66,7 +68,6 @@ jobs:
           -DSYGRAPH_BUILD_EXAMPLES=ON
           -DARCH=spir64
           -DSYGRAPH_BITMAP_SIZE=${{ matrix.bitmap_size }}
-          -DSYGRAPH_CU_SIZE=${{ matrix.cu_size }}
 
       - name: Build tests and examples
         run: cmake --build build -j "$(nproc)"

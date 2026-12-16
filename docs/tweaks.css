@@ -6,6 +6,9 @@ html {
   --primary-dark-color: #1c5fc0;
   --primary-light-color: #6fa8f5;
   --side-nav-fixed-width: 300px;
+  /* The sidebar header (#top) has a fixed height and clips its overflow. The stacked logo, brief,
+     "View on GitHub" button and search bar need more than the theme's 120px, or they are hidden. */
+  --top-height: 240px;
 }
 
 html.dark-mode {
@@ -24,14 +27,58 @@ html.dark-mode {
   width: auto;
 }
 
-/* The logo has dark text; give it a light backdrop in dark mode. */
+/* Swap to the white-text logo in dark mode (copied next to this file via HTML_EXTRA_FILES). */
 html.dark-mode #projectlogo img {
-  background: #f5f7fa;
-  border-radius: 8px;
-  padding: 4px 8px;
+  content: url("sygraph-logo-dark.png");
 }
 
 #projectbrief {
   font-size: 0.85em;
   color: var(--page-secondary-foreground-color);
+}
+
+/* "View on GitHub" button injected into the sidebar title area (see cmake/DoxygenSetup.cmake). */
+#github-link {
+  display: inline-block;
+  margin: 8px 0 0 var(--spacing-medium, 12px);
+  padding: 6px 14px;
+  border: 1px solid var(--primary-color);
+  border-radius: var(--border-radius-small, 6px);
+  color: var(--primary-color);
+  font-size: 0.85em;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+#github-link:hover {
+  background-color: var(--primary-color);
+  color: var(--page-background-color);
+}
+
+/* The title area is a table with the logo and the brief side by side, which clips the brief in the
+   sidebar. Stack them instead so the brief sits under the logo and wraps. */
+#titlearea table,
+#titlearea table tbody,
+#titlearea table tr,
+#titlearea table td {
+  display: block;
+  width: 100%;
+}
+
+/* The theme pads the page content by (--top-height - 80px); keep the original 40px offset. */
+@media screen and (min-width: 768px) {
+  #doc-content {
+    padding-top: 40px;
+  }
+}
+
+#titlearea #projectalign {
+  padding-left: 0;
+}
+
+#projectbrief {
+  margin-top: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

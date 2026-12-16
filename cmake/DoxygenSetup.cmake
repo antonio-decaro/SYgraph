@@ -18,7 +18,12 @@ function(sygraph_resolve_doxygen out_executable)
 
   set(_doxygen_version "1.16.1")
   set(_archive_name "doxygen-${_doxygen_version}.linux.bin.tar.gz")
-  set(_archive_url "https://www.doxygen.nl/files/${_archive_name}")
+  # GitHub release assets are immutable and served from a CDN; doxygen.nl is kept as a fallback.
+  # Both mirrors serve the same file, verified against the pinned hash below.
+  string(REPLACE "." "_" _release_tag "Release_${_doxygen_version}")
+  set(_archive_urls
+      "https://github.com/doxygen/doxygen/releases/download/${_release_tag}/${_archive_name}"
+      "https://www.doxygen.nl/files/${_archive_name}")
   set(_archive_sha256 "a56f885d37e3aae08a99f638d17bbb381224c03a878d9e2dda4f9fa4baf1d8bd")
   set(_tools_dir "${CMAKE_BINARY_DIR}/tools")
   set(_archive_path "${_tools_dir}/${_archive_name}")
@@ -28,20 +33,29 @@ function(sygraph_resolve_doxygen out_executable)
 
   if (NOT EXISTS "${_archive_path}")
     message(STATUS "Doxygen not found. Downloading pinned Doxygen ${_doxygen_version} binary.")
-    file(
-      DOWNLOAD
-      "${_archive_url}"
-      "${_archive_path}"
-      EXPECTED_HASH "SHA256=${_archive_sha256}"
-      SHOW_PROGRESS
-      STATUS _download_status
-      TLS_VERIFY ON
-    )
-    list(GET _download_status 0 _download_code)
-    list(GET _download_status 1 _download_message)
-    if (NOT _download_code EQUAL 0)
+    set(_download_errors "")
+    foreach(_archive_url IN LISTS _archive_urls)
+      file(
+        DOWNLOAD
+        "${_archive_url}"
+        "${_archive_path}"
+        EXPECTED_HASH "SHA256=${_archive_sha256}"
+        STATUS _download_status
+        TLS_VERIFY ON
+      )
+      list(GET _download_status 0 _download_code)
+      list(GET _download_status 1 _download_message)
+      if (_download_code EQUAL 0)
+        break()
+      endif()
+      # Drop a partial or mismatching file so the next mirror (or the next configure) starts clean.
+      file(REMOVE "${_archive_path}")
+      message(STATUS "Doxygen download from ${_archive_url} failed: ${_download_message}")
+      string(APPEND _download_errors "\n  ${_archive_url}: ${_download_message}")
+    endforeach()
+    if (NOT EXISTS "${_archive_path}")
       message(FATAL_ERROR
-        "Failed to download Doxygen from ${_archive_url}: ${_download_message}. "
+        "Failed to download Doxygen ${_doxygen_version}:${_download_errors}\n"
         "Install Doxygen manually or configure with -DSYGRAPH_DOCS=OFF.")
     endif()
   endif()
@@ -76,7 +90,12 @@ if (SYGRAPH_DOCS)
   set(DOXYGEN_INPUT_FILES "${CMAKE_SOURCE_DIR}/docs/index.md ${CMAKE_SOURCE_DIR}/docs/pages/ ${CMAKE_SOURCE_DIR}/include/")
   # Absolute path: Doxygen runs from the build directory, where a bare "index.md" is not found.
   set(DOXYGEN_MAINPAGE "${CMAKE_SOURCE_DIR}/docs/index.md")
-  set(DOXYGEN_LOGO_PATH "${CMAKE_SOURCE_DIR}/docs/logo.png")
+  # Light-background logo by default; tweaks.css swaps in the dark-background one in dark mode.
+  set(DOXYGEN_LOGO_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-light.png")
+  set(DOXYGEN_LOGO_DARK_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-dark.png")
+
+  # Diagrams inlined in the pages with \htmlinclude, so they follow the light and dark themes.
+  set(DOXYGEN_EXAMPLE_PATH "${CMAKE_SOURCE_DIR}/docs/images")
 
   # doxygen-awesome-css theme (sidebar-only variant with dark mode toggle).
   set(_awesome_dir "${CMAKE_SOURCE_DIR}/docs/doxygen-awesome")
@@ -90,13 +109,32 @@ ${CMAKE_SOURCE_DIR}/docs/tweaks.css")
       doxygen-awesome-fragment-copy-button.js
       doxygen-awesome-interactive-toc.js
       doxygen-awesome-paragraph-link.js)
-  set(DOXYGEN_EXTRA_FILES "")
+  # The Performance page's interactive charts (loaded by docs/pages/performance.md).
+  set(DOXYGEN_EXTRA_FILES "${DOXYGEN_LOGO_DARK_PATH} \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-charts.js \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-charts.css \
+${CMAKE_SOURCE_DIR}/docs/performance/perf-data.js ")
   set(_awesome_script_tags "")
   foreach(_script IN LISTS _awesome_scripts)
     string(APPEND DOXYGEN_EXTRA_FILES "${_awesome_dir}/${_script} ")
     string(APPEND _awesome_script_tags
            "<script type=\"text/javascript\" src=\"$relpath^${_script}\"></script>\n")
   endforeach()
+  # "View on GitHub" button in the sidebar title area (styled in tweaks.css). No semicolons: this is a CMake string.
+  string(APPEND _awesome_script_tags
+         "<script type=\"text/javascript\">\n"
+         "  document.addEventListener('DOMContentLoaded', function() {\n"
+         "    var title = document.getElementById('titlearea')\n"
+         "    if (!title) return\n"
+         "    var link = document.createElement('a')\n"
+         "    link.id = 'github-link'\n"
+         "    link.href = 'https://github.com/antonio-decaro/SYgraph'\n"
+         "    link.target = '_blank'\n"
+         "    link.rel = 'noopener'\n"
+         "    link.textContent = 'View on GitHub'\n"
+         "    title.appendChild(link)\n"
+         "  })\n"
+         "</script>\n")
   string(APPEND _awesome_script_tags
          "<script type=\"text/javascript\">\n"
          "  DoxygenAwesomeDarkModeToggle.init()\n"
@@ -121,8 +159,6 @@ ${CMAKE_SOURCE_DIR}/docs/tweaks.css")
   string(REPLACE "</head>" "${_awesome_script_tags}</head>" _header "${_header}")
   set(DOXYGEN_HTML_HEADER "${CMAKE_BINARY_DIR}/doxygen-header.html")
   file(WRITE "${DOXYGEN_HTML_HEADER}" "${_header}")
-
-  file(COPY ${DOXYGEN_LOGO_PATH} DESTINATION ${CMAKE_BINARY_DIR}/docs)
 
   configure_file(${DOXYGEN_IN} ${DOXYGEN_OUT} @ONLY)
 

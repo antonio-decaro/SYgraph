@@ -27,11 +27,7 @@ int main(int argc, char** argv) {
   sygraph::graph::Properties properties;
   auto csr = readCSR<type_t, type_t, type_t>(opts, &properties);
 
-#ifdef ENABLE_PROFILING
-  sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::enable_profiling()};
-#else
-  sycl::queue q{sycl::gpu_selector_v};
-#endif
+  sycl::queue q = makeQueue();
 
   printDeviceInfo(q, "[*] ");
 
@@ -46,7 +42,10 @@ int main(int argc, char** argv) {
   bfs.init(bc_source);
 
   std::cout << "[*] Running BC on source " << opts.source << std::endl;
+  HostTimer timer;
+  timer.start(q);
   bfs.run();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
 
@@ -74,6 +73,7 @@ int main(int argc, char** argv) {
   // }
 
   printProfilingOutput(opts);
+  timer.print();
   // Profiling events must be released before queue/runtime teardown at exit.
   clearProfilingOutput();
 }

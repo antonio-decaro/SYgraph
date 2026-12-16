@@ -359,11 +359,7 @@ int main(int argc, char** argv) {
   sygraph::graph::Properties properties;
   auto csr = readCSR<float, type_t, type_t>(opts, &properties);
 
-#ifdef ENABLE_PROFILING
-  sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::enable_profiling()};
-#else
-  sycl::queue q{sycl::gpu_selector_v};
-#endif
+  sycl::queue q = makeQueue();
 
   printDeviceInfo(q, "[*] ");
 
@@ -404,9 +400,10 @@ int main(int argc, char** argv) {
   }
   std::cout << ")" << std::endl;
 
-  auto start_timer = std::chrono::high_resolution_clock::now();
+  HostTimer timer;
+  timer.start(q);
   auto details = pr.run(advance_direction, damping, epsilon, max_iter, alpha, beta);
-  auto end_timer = std::chrono::high_resolution_clock::now();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
   std::cerr << "Iterations: " << details.iterations << std::endl;
@@ -436,9 +433,7 @@ int main(int argc, char** argv) {
   if (opts.print_output) { printTopK(G, pr, top_k); }
 
   printProfilingOutput(opts);
-  std::cout << "Total Host Time: "
-            << std::chrono::duration_cast<std::chrono::milliseconds>(
-                   end_timer - start_timer).count()
-            << " ms" << std::endl;
+  timer.print();
+  clearProfilingOutput();
   return 0;
 }

@@ -23,6 +23,7 @@ enum class frontier_view {
 enum class frontier_type {
   bitmap, /**< Single-level bitmap. Deprecated: only needed by intersection::execute and the workitem_mapped advance. */
   mlb,    /**< Multi-level bitmap: a bitmap plus a summary bitmap of the words that may hold elements. Recommended. */
+  sparse, /**< List of the elements plus a flat bitmap: per-level costs proportional to the frontier. For high-diameter graphs. */
   none,   /**< Dummy frontier. Should not use. */
 };
 

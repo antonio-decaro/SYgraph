@@ -11,6 +11,7 @@
 
 // Include Frontier
 #include <sygraph/frontier/frontier.hpp>
+#include <sygraph/frontier/set_operations.hpp>
 #include <sygraph/frontier/frontier_settings.hpp>
 
 // Inlcude Graphs
@@ -26,6 +27,8 @@
 
 // Include utils
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/config.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/memory.hpp>
 
 // Include operators
@@ -48,6 +51,4 @@
 #include <sygraph/sync/atomics.hpp>
 
 // Include profiler
-#ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
-#endif

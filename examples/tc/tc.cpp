@@ -23,11 +23,7 @@ int main(int argc, char** argv) {
   sygraph::graph::Properties properties;
   auto csr = readCSR<type_t, type_t, type_t>(opts, &properties);
 
-#ifdef ENABLE_PROFILING
-  sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::enable_profiling()};
-#else
-  sycl::queue q{sycl::gpu_selector_v};
-#endif
+  sycl::queue q = makeQueue();
 
   printDeviceInfo(q, "[*] ");
 
@@ -40,7 +36,10 @@ int main(int argc, char** argv) {
   tc.init();
 
   std::cout << "[*] Running TC" << std::endl;
+  HostTimer timer;
+  timer.start(q);
   tc.run<true>();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
 
@@ -63,6 +62,7 @@ int main(int argc, char** argv) {
   }
 
   printProfilingOutput(opts);
+  timer.print();
   // Profiling events must be released before queue/runtime teardown at exit.
   clearProfilingOutput();
 }

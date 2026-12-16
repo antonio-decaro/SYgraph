@@ -50,11 +50,23 @@ that ran as `push_steps` and `pull_steps`.
 |-----------------|-----------|
 | `push` (default) | Every level expands the out-edges of the frontier. |
 | `pull` | Every level lets each unvisited vertex look for a parent among its in-neighbours. |
-| `hybrid` | Direction-optimising BFS. Starts with push, switches to pull when the out-degree of the frontier exceeds `unexplored_edges / alpha`, and switches back to push when the frontier holds fewer than `n / beta` vertices. |
+| `hybrid` | Direction-optimising BFS. Starts with push, switches to pull when the frontier's out-edges exceed `unexplored / alpha` and are growing, and switches back to push when the frontier holds fewer than `n / beta` vertices and is shrinking. `unexplored` counts the in-edges of the unvisited vertices, the edges a pull step may read. |
 
-Hybrid mode does well on low-diameter, scale-free graphs, where a few middle levels cover most of the graph. The
-`bfs` example uses `alpha = 15` and `beta = 24` by default. For directed graphs, build the graph with
-`props.directed = true` so that pull can traverse the incoming edges.
+Pull steps only visit the vertices not reached yet: BFS keeps the set of visited vertices and passes it to the pull
+advance as its input frontier. In a level-synchronous BFS, the visited in-neighbours of an unvisited vertex are all on
+the current level, so the sources that pull accepts are the same as with the current frontier, while the vertices
+reached at earlier levels are skipped. The heuristic keeps `unexplored` as a running total, updated with the degrees
+of each level's new vertices, instead of recomputing it over the whole graph.
+
+When the graph's average degree is below 8, as in road networks, the `push` search runs on `sparse` frontiers (see
+@ref frontiers) with the `automatic` load balancer, so each level costs time proportional to its size. Other graphs
+use `mlb` frontiers. Create the queue with `sycl::property::queue::in_order()`, as the examples do: the sparse search
+then waits only for the loop condition at each level (about 25% faster on road networks than an out-of-order queue).
+
+Hybrid mode does well on low-diameter, scale-free graphs, where a few middle levels cover most of the graph. On
+high-diameter graphs such as road networks, pull rarely pays off: use `push`. The `bfs` example uses `alpha = 15` and
+`beta = 24` by default. For directed graphs, build the graph with `props.directed = true` so that pull can traverse
+the incoming edges.
 
 Single-vertex getters `getDistance(v)` and `getParent(v)` also exist.
 

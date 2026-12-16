@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="sg-diagram" viewBox="0 0 900 470" role="img" aria-labelledby="sgcc-title sgcc-desc">
+  <title id="sgcc-title">The SYgraph execution model</title>
+  <desc id="sgcc-desc">On the host, a graph file is read by an io reader into a formats::CSR and graph::Properties.
+graph::build::fromCSR copies it to device memory as the graph G. On the device, an operator reads the edges of G,
+runs the user functor on the vertices of the input frontier, updates the algorithm state and activates vertices in
+the output frontier. The two frontiers are swapped and the loop repeats until the frontier is empty.</desc>
+  <!-- Inlined in the HTML page (\htmlinclude), so the colors follow the doxygen-awesome light and dark themes.
+       The fallback values are used when the file is opened on its own. -->
+  <style>
+    .sg-diagram { width: 100%; max-width: 900px; height: auto; display: block; margin: 1.5em auto;
+                  font-family: var(--font-family-normal, sans-serif); }
+    .sg-diagram text { fill: var(--page-foreground-color, #2f4153); font-size: 14px; }
+    .sg-diagram .sg-mono { font-family: var(--font-family-monospace, monospace); font-size: 12.5px; }
+    .sg-diagram .sg-muted { fill: var(--page-secondary-foreground-color, #6f7e8e); font-size: 12.5px; }
+    .sg-diagram .sg-title { font-weight: 600; }
+    .sg-diagram .sg-label { font-size: 12px; font-weight: 600; letter-spacing: 0.08em;
+                            fill: var(--page-secondary-foreground-color, #6f7e8e); }
+    .sg-diagram .sg-panel { fill: var(--page-foreground-color, #2f4153); fill-opacity: 0.035;
+                            stroke: var(--separator-color, #dedede); stroke-width: 1; }
+    .sg-diagram .sg-box { fill: var(--page-background-color, #fff); stroke: var(--page-foreground-color, #2f4153);
+                          stroke-opacity: 0.35; stroke-width: 1.2; }
+    .sg-diagram .sg-frontier { fill: var(--primary-color, #2f80ed); fill-opacity: 0.06;
+                               stroke: var(--primary-color, #2f80ed); stroke-width: 1.4; }
+    .sg-diagram .sg-operator { fill: var(--primary-color, #2f80ed); fill-opacity: 0.16;
+                               stroke: var(--primary-color, #2f80ed); stroke-width: 2; }
+    .sg-diagram .sg-arrow { fill: none; stroke: var(--page-secondary-foreground-color, #6f7e8e); stroke-width: 1.6; }
+    .sg-diagram .sg-arrow.sg-dashed { stroke-dasharray: 5 4; }
+    .sg-diagram .sg-arrow.sg-loop { stroke: var(--primary-color, #2f80ed); stroke-width: 2; }
+    .sg-diagram .sg-head { fill: var(--page-secondary-foreground-color, #6f7e8e); }
+    .sg-diagram .sg-head-loop { fill: var(--primary-color, #2f80ed); }
+  </style>
+  <defs>
+    <marker id="sgcc-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="sg-head" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+    <marker id="sgcc-head-loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path class="sg-head-loop" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <!-- Host: load the graph -->
+  <rect class="sg-panel" x="10" y="10" width="880" height="110" rx="10"/>
+  <text class="sg-label" x="26" y="32">HOST</text>
+
+  <rect class="sg-box" x="30" y="44" width="210" height="60" rx="6"/>
+  <text class="sg-title" x="135" y="69" text-anchor="middle">Graph file</text>
+  <text class="sg-muted" x="135" y="90" text-anchor="middle">.mtx · edge list · binary</text>
+
+  <rect class="sg-box" x="320" y="44" width="250" height="60" rx="6"/>
+  <text class="sg-title" x="445" y="69" text-anchor="middle">io:: reader</text>
+  <text class="sg-mono" x="445" y="90" text-anchor="middle">io::csr::fromMM(path, &amp;props)</text>
+
+  <rect class="sg-box" x="650" y="44" width="220" height="60" rx="6"/>
+  <text class="sg-title sg-mono" x="760" y="69" text-anchor="middle">formats::CSR</text>
+  <text class="sg-mono sg-muted" x="760" y="90" text-anchor="middle">+ graph::Properties</text>
+
+  <path class="sg-arrow" d="M240,74 H316" marker-end="url(#sgcc-head)"/>
+  <path class="sg-arrow" d="M570,74 H646" marker-end="url(#sgcc-head)"/>
+
+  <!-- Host to device -->
+  <path class="sg-arrow" d="M760,104 V181" marker-end="url(#sgcc-head)"/>
+  <text class="sg-mono" x="750" y="166" text-anchor="end">graph::build::fromCSR</text>
+  <text class="sg-muted" x="770" y="166">copies to USM</text>
+
+  <!-- Device: run the algorithm -->
+  <rect class="sg-panel" x="10" y="140" width="880" height="320" rx="10"/>
+  <text class="sg-label" x="26" y="162">DEVICE</text>
+
+  <rect class="sg-box" x="40" y="185" width="350" height="60" rx="6"/>
+  <text class="sg-title" x="215" y="209" text-anchor="middle">Algorithm state</text>
+  <text class="sg-muted" x="215" y="230" text-anchor="middle">USM arrays: distances, labels, ranks…</text>
+
+  <rect class="sg-box" x="450" y="185" width="420" height="60" rx="6"/>
+  <text class="sg-title" x="660" y="209" text-anchor="middle">Graph G <tspan class="sg-muted">(CSR + inverse CSR)</tspan></text>
+  <text class="sg-mono" x="660" y="230" text-anchor="middle">G.getDeviceGraph() → device view</text>
+
+  <rect class="sg-frontier" x="40" y="300" width="170" height="60" rx="6"/>
+  <text class="sg-title" x="125" y="325" text-anchor="middle">Input frontier</text>
+  <text class="sg-muted" x="125" y="346" text-anchor="middle">active vertices</text>
+
+  <rect class="sg-operator" x="320" y="285" width="260" height="90" rx="8"/>
+  <text class="sg-title" x="450" y="309" text-anchor="middle">Operator + functor</text>
+  <text class="sg-mono" x="450" y="330" text-anchor="middle">advance · filter · compute</text>
+  <text class="sg-muted" x="450" y="350" text-anchor="middle">fused into one kernel,</text>
+  <text class="sg-muted" x="450" y="366" text-anchor="middle">returns a <tspan class="sg-mono">sygraph::Event</tspan></text>
+
+  <rect class="sg-frontier" x="690" y="300" width="170" height="60" rx="6"/>
+  <text class="sg-title" x="775" y="325" text-anchor="middle">Output frontier</text>
+  <text class="sg-muted" x="775" y="346" text-anchor="middle">next iteration</text>
+
+  <path class="sg-arrow" d="M210,330 H316" marker-end="url(#sgcc-head)"/>
+  <path class="sg-arrow" d="M580,330 H686" marker-end="url(#sgcc-head)"/>
+  <text class="sg-muted" x="633" y="320" text-anchor="middle">activates</text>
+
+  <!-- Operator reads the graph and updates the state -->
+  <path class="sg-arrow sg-dashed" d="M520,245 V281" marker-end="url(#sgcc-head)"/>
+  <text class="sg-muted" x="530" y="268">reads edges</text>
+  <path class="sg-arrow sg-dashed" d="M360,285 V249" marker-end="url(#sgcc-head)"/>
+  <text class="sg-muted" x="350" y="268" text-anchor="end">updates (<tspan class="sg-mono">sync::</tspan> atomics)</text>
+
+  <!-- Iteration loop -->
+  <path class="sg-arrow sg-loop" d="M775,360 V405 H125 V364" marker-end="url(#sgcc-head-loop)"/>
+  <text x="450" y="433" text-anchor="middle"><tspan class="sg-mono">frontier::swap(in, out)</tspan><tspan class="sg-muted">  ·  repeat until the frontier is empty</tspan></text>
+</svg>

@@ -5,12 +5,11 @@
 #pragma once
 
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/config.hpp>
 #include <sygraph/utils/memory.hpp>
+#include <sygraph/utils/profiler.hpp>
 #include <sygraph/utils/types.hpp>
 #include <sygraph/utils/vector.hpp>
-#ifdef ENABLE_PROFILING
-#include <sygraph/utils/profiler.hpp>
-#endif
 
 namespace sygraph {
 namespace frontier {
@@ -320,9 +319,7 @@ public:
           });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "getActiveElements");
-#endif
     size = g_tail_buffer.get_host_access()[0];
   }
 
@@ -391,10 +388,25 @@ public:
     _queue.fill(_bitmap._offsets_size, 0, 1).wait();
   }
 
+  /**
+   * @brief Removes the elements of `other` from this frontier (difference). Non-blocking.
+   * @return The event associated with the operation.
+   */
+  sygraph::Event subtract(const FrontierBitmap<T>& other) {
+    return _queue.submit([&](sycl::handler& cgh) {
+      auto bitmap = this->getDeviceFrontier();
+      auto other_bitmap = other.getDeviceFrontier();
+      cgh.parallel_for(sycl::range<1>(bitmap.getBitmapSize()), [=](sycl::id<1> idx) { bitmap.getData()[idx] &= ~other_bitmap.getData()[idx]; });
+    });
+  }
+
+  /// @brief The queue the frontier was created with.
+  sycl::queue& getQueue() const { return _queue; }
+
   const BitmapDevice<T, bitmap_type>& getDeviceFrontier() const { return _bitmap; }
 
   size_t computeActiveFrontier() const {
-    sycl::range<1> local_range{types::detail::COMPUTE_UNIT_SIZE};
+    sycl::range<1> local_range{sygraph::config::getWorkGroupSize(_queue)};
     size_t size = _bitmap.getBitmapSize();
     sycl::range<1> global_range{(size > local_range[0] ? size + local_range[0] - (size % local_range[0]) : local_range[0])};
 
@@ -427,9 +439,7 @@ public:
                        });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "computeActiveFrontier");
-#endif
     return _bitmap._offsets_size[0];
   }
 

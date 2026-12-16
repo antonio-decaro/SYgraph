@@ -121,11 +121,7 @@ int main(int argc, char** argv) {
   sygraph::graph::Properties properties;
   auto csr = readCSR<float, type_t, type_t>(opts, &properties);
 
-#ifdef ENABLE_PROFILING
-  sycl::queue q{sycl::gpu_selector_v, sycl::property::queue::enable_profiling()};
-#else
-  sycl::queue q{sycl::gpu_selector_v};
-#endif
+  sycl::queue q = makeQueue();
 
   printDeviceInfo(q, "[*] ");
 
@@ -138,9 +134,10 @@ int main(int argc, char** argv) {
   kcore.init();
 
   std::cout << "[*] Running KCORE (" << directionToString(advance_direction) << " advance)" << std::endl;
-  auto start_timer = std::chrono::high_resolution_clock::now();
+  HostTimer timer;
+  timer.start(q);
   auto details = kcore.run(advance_direction);
-  auto end_timer = std::chrono::high_resolution_clock::now();
+  timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
 
@@ -162,6 +159,7 @@ int main(int argc, char** argv) {
   }
 
   printProfilingOutput(opts);
-  std::cout << "Total Host Time: " << std::chrono::duration_cast<std::chrono::milliseconds>(end_timer - start_timer).count() << " ms" << std::endl;
+  timer.print();
+  clearProfilingOutput();
   return 0;
 }

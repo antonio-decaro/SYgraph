@@ -73,7 +73,11 @@ inline constexpr std::string_view weighted_directed_5 = "5\n"
 // Prefers a GPU and falls back to any available device (e.g., a CPU). Use ONEAPI_DEVICE_SELECTOR to pin a backend.
 // When no device is available the test is skipped, unless SYGRAPH_TEST_REQUIRE_DEVICE is set (as in CI), in which
 // case it fails so that a misconfigured environment cannot report green.
+// SYGRAPH_TEST_WG_SIZE, if set, overrides the library's default work-group size.
 inline sycl::queue makeQueue() {
+  if (const char* wg_size = std::getenv("SYGRAPH_TEST_WG_SIZE"); wg_size != nullptr && *wg_size != '\0') {
+    sygraph::config::setWorkGroupSize(std::stoul(wg_size));
+  }
   try {
     return sycl::queue{sycl::gpu_selector_v};
   } catch (const sycl::exception&) {
@@ -163,8 +167,8 @@ void insertWhere(sycl::queue& q, const FrontierT& frontier, PredT pred, bool ins
      if (!pred(idx[0])) { return; }
      if (insert) {
        bitmap.insert(idx[0]);
-     } else {
-       bitmap.remove(idx[0]);
+     } else if constexpr (requires { bitmap.remove(idx[0]); }) {
+       bitmap.remove(idx[0]); // the sparse frontier has no remove()
      }
    }).wait();
 }
@@ -255,6 +259,19 @@ inline csr_t completeGraph(size_t n) {
     for (uint v = u + 1; v < n; ++v) { edges.push_back({u, v, 1}); }
   }
   return csrFromEdges(n, std::move(edges), /*directed=*/false);
+}
+
+// Undirected `width` x `height` grid: a road-like graph (degree at most 4, diameter width + height - 2).
+inline csr_t gridGraph(size_t width, size_t height) {
+  std::vector<Edge> edges;
+  for (uint y = 0; y < height; ++y) {
+    for (uint x = 0; x < width; ++x) {
+      const uint v = static_cast<uint>(y * width + x);
+      if (x + 1 < width) { edges.push_back({v, v + 1, 1}); }
+      if (y + 1 < height) { edges.push_back({v, static_cast<uint>(v + width), 1}); }
+    }
+  }
+  return csrFromEdges(width * height, std::move(edges), /*directed=*/false);
 }
 
 // Undirected graph with `components` connected components plus `isolated` vertices without edges. Vertices are

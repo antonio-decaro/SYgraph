@@ -56,7 +56,7 @@ ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, f
 | Template parameter | Values |
 |--------------------|--------|
 | `Direction` | `push` (default), `pull`, `pull_all` |
-| `Lb` | `workgroup_mapped`, `bucketing`, `workitem_mapped` (see @ref operators_lb "Load balancing") |
+| `Lb` | `workgroup_mapped`, `bucketing`, `subgroup_mapped`, `workitem_mapped`, `automatic` (see @ref operators_lb "Load balancing") |
 | `InView` | `vertex` to use the input frontier, `graph` to process every vertex |
 | `OutView` | `vertex` to fill the output frontier, `none` to discard the functor's result |
 
@@ -64,9 +64,30 @@ ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, f
 
 | Value | Meaning |
 |-------|---------|
-| `frontier::size::fetch_from_memory` (default) | Read the number of active bitmap words from the device. Costs one small device-to-host copy. |
+| `frontier::size::fetch_from_memory` (default) | Read the number of active bitmap words (or, for a `sparse` frontier, of listed elements) from the device. Costs one small device-to-host copy. |
 | `frontier::size::infer_from_device` | Launch one work-group per compute unit. The work-groups loop over the frontier, and no copy is needed. |
+| `frontier::size::reuse_active_list` | Like `fetch_from_memory`, but skips rebuilding the input frontier's list of active words. Push only, `mlb` only. |
 | a positive integer | Use this global size. |
+
+Before it launches, the advance rebuilds the `mlb` input frontier's list of active words with
+`computeActiveFrontier()` (see @ref frontiers). Another operator that reads the same frontier, such as
+`compute::reduce`, rebuilds the same list. When such an operator ran on the frontier and nothing was inserted into it
+since, pass `frontier::size::reuse_active_list` to skip the second rebuild:
+
+```cpp
+// The reduce builds the active list of `out`...
+ops::compute::reduce<frontier_view::vertex, sycl::plus<size_t>>(G, out, degree, [=](auto v, auto& acc) { acc += g_dev.getDegree(v); })
+    .waitAndThrow();
+sygraph::frontier::swap(in, out);
+out.clear();
+// ...which, after the swap, is still current for `in`: the advance reuses it.
+ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, frontier_view::vertex>(
+    G, in, out, functor, sygraph::frontier::size::reuse_active_list);
+```
+
+The caller is responsible for the list being current: if elements were inserted after it was built, the advance misses
+the words that were not in it. Hybrid BFS uses this when its direction heuristic, which reduces over the new frontier,
+keeps the next step in push.
 
 To visit edges without producing an output frontier, use the three-argument overload:
 
@@ -141,11 +162,30 @@ spread over work-items:
 |-----------------|----------|------------|----------|
 | `workgroup_mapped` | A work-group takes a tile of active vertices, computes a prefix sum of their degrees, and its work-items split the resulting edges evenly. Balanced for any degree distribution. **Default choice.** | push, pull, pull_all | mlb |
 | `bucketing` | Sorts the vertices of each tile into buckets by degree: very high degree vertices go to the whole work-group, medium ones to a sub-group, small ones to a single work-item. | push, pull, pull_all | mlb |
-| `workitem_mapped` | One work-item per active vertex. Simple, but unbalanced on skewed graphs. | push only | bitmap (deprecated) |
-| `subgroup_mapped` | Not implemented: throws `std::runtime_error`. | — | — |
+| `subgroup_mapped` | Each sub-group takes one listed vertex per work-item, computes a sub-group prefix sum of their degrees and splits the edges over its work-items. No work-group barriers: suits low-degree graphs such as road networks and meshes. | push only | sparse (input) |
+| `workitem_mapped` | One work-item per listed vertex visits all its edges. Simplest, but unbalanced on skewed graphs. | push only | sparse (input) |
+| `automatic` | `subgroup_mapped` for push advances over a `sparse` frontier when the graph's average degree is below `automatic_degree_threshold` (8), `workgroup_mapped` otherwise. | push, pull, pull_all | any |
 
-Every built-in algorithm uses `workgroup_mapped`. Try `bucketing` on graphs whose degree distribution is extremely
-skewed.
+`workgroup_mapped` also accepts a `sparse` input (one work-item per listed vertex); `bucketing` does not. Most built-in
+algorithms use `workgroup_mapped`; the push BFS on low-degree graphs uses `automatic` over `sparse` frontiers. Try
+`bucketing` on graphs whose degree distribution is extremely skewed.
+
+A push loop over `sparse` frontiers, as in the BFS:
+
+```cpp
+auto in  = makeFrontier<frontier_view::vertex, frontier_type::sparse>(q, G);
+auto out = makeFrontier<frontier_view::vertex, frontier_type::sparse>(q, G);
+in.insert(source);
+while (!in.empty()) {                            // 4-byte copy of the list counter
+  ops::advance::frontier<load_balancer::automatic, frontier_view::vertex, frontier_view::vertex>(
+      G, in, out, functor, frontier::size::infer_from_device);   // the kernel reads the list size itself
+  frontier::swap(in, out);
+  out.clearAsync();                              // resets only the listed words
+}
+```
+
+With an in-order queue (`sycl::property::queue::in_order()`), the only host synchronisation per level is `empty()`;
+on an out-of-order queue, wait for the advance and the clear.
 
 ## Filter
 
@@ -161,6 +201,7 @@ Clears `out`, then inserts every active vertex of `in` for which the predicate r
 
 ```cpp
 // Keep only the vertices not yet visited in this iteration (SSSP uses this to deduplicate).
+// Note: `out` is the input here.
 ops::filter::external(G, out, in, [=](auto v) -> bool {
   if (visited[v] == iter) return false;
   visited[v] = iter;
@@ -256,8 +297,8 @@ inside an advance functor.
 
 | Operator | Frontier type | Notes |
 |----------|---------------|-------|
-| `advance::frontier` (push) | mlb (or bitmap with `workitem_mapped`) | |
-| `advance::frontier` (pull, pull_all) | mlb | `workgroup_mapped` or `bucketing` only |
+| `advance::frontier` (push) | mlb, sparse (or bitmap) | input and output types may differ; `reuse_active_list` with mlb only; `subgroup_mapped`, `workitem_mapped` need a sparse input; `bucketing` no sparse input |
+| `advance::frontier` (pull, pull_all) | mlb | `workgroup_mapped` or `bucketing` only; no `reuse_active_list` |
 | `advance::vertices` | — (output: mlb) | push only; `workgroup_mapped` or `bucketing` |
 | `filter::external`, `filter::inplace` | mlb | |
 | `compute::execute`, `compute::reduce` | mlb | `frontier_view::vertex` only, default `expected_size` only |

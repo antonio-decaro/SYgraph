@@ -13,6 +13,7 @@
 #include <sygraph/operators/advance/workitem_mapped.hpp>
 #include <sygraph/operators/config.hpp>
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/vector.hpp>
 
 namespace sygraph {
@@ -38,9 +39,7 @@ inline sygraph::detail::kernel::LaunchConfig buildLaunchConfig(const GraphT& gra
   config.dependency.wait_and_throw();
   auto copy_e = q.copy(in_dev_frontier.getOffsetsSize(), &active_size, 1);
   copy_e.wait();
-#ifdef ENABLE_PROFILING
   sygraph::Profiler::addEvent(copy_e, "frontier_size_fetch");
-#endif
   const size_t bitmap_range = in.getBitmapRange();
   requested_global = static_cast<size_t>(active_size) * bitmap_range;
 
@@ -63,6 +62,8 @@ sygraph::Event launchBitmapKernel(GraphT& graph,
   size_t num_nodes = graph.getVertexCount();
   size_t bitmap_range = frontier.getBitmapRange();
 
+  const CounterDevice counters = sygraph::Counters::begin(q, config.global[0], config.local[0], "compute::execute");
+
   return q.submit([&](sycl::handler& cgh) {
     cgh.parallel_for(sycl::nd_range<1>{config.global, config.local}, [=](sycl::nd_item<1> item) {
       auto lid = item.get_local_id();
@@ -72,7 +73,10 @@ sygraph::Event launchBitmapKernel(GraphT& graph,
 
       size_t actual_id = bitmap_offsets[group_id] * bitmap_range + lid;
 
-      if (actual_id < num_nodes && dev_frontier.check(actual_id)) { functor(actual_id); }
+      if (actual_id < num_nodes && dev_frontier.check(actual_id)) {
+        counters.add(item, counter::vertices);
+        functor(actual_id);
+      }
     });
   });
 }
@@ -95,6 +99,8 @@ sygraph::Event launchBitmapReduce(GraphT& graph,
   accumulator_buf.set_final_data(&accumulator);
   accumulator_buf.set_write_back(true);
 
+  const CounterDevice counters = sygraph::Counters::begin(q, config.global[0], config.local[0], "compute::reduce");
+
   return q.submit([&](sycl::handler& cgh) {
     auto reduction = sycl::reduction<R>(accumulator_buf, cgh, ReductionOperator{});
     cgh.parallel_for(sycl::nd_range<1>{config.global, config.local}, reduction, [=](sycl::nd_item<1> item, auto& acc) {
@@ -105,7 +111,10 @@ sygraph::Event launchBitmapReduce(GraphT& graph,
 
       size_t actual_id = bitmap_offsets[group_id] * bitmap_range + lid;
 
-      if (actual_id < num_nodes && dev_frontier.check(actual_id)) { functor(actual_id, acc); }
+      if (actual_id < num_nodes && dev_frontier.check(actual_id)) {
+        counters.add(item, counter::vertices);
+        functor(actual_id, acc);
+      }
     });
   });
 }
