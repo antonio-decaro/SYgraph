@@ -1,14 +1,25 @@
 #include "test_utils.hpp"
 
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
+// Bellman-Ford (delta 0) and delta-stepping with buckets narrower than, close to and wider than the edge weights.
 template<typename GraphT>
-void runAll(sycl::queue& q, GraphT& graph, const sygraph::tests::gen::csr_t& csr, std::initializer_list<uint> sources) {
+void runAll(sycl::queue& q,
+            GraphT& graph,
+            const sygraph::tests::gen::csr_t& csr,
+            std::initializer_list<uint> sources,
+            std::initializer_list<uint> deltas = {0, 1, 50, 300, 5000}) {
   for (uint source : sources) {
-    sygraph::algorithms::SSSP sssp(graph);
-    sssp.init(source);
-    sssp.run();
-    assert(sssp.getDistances() == sygraph::tests::ref::dijkstra(csr, source));
+    const auto expected = sygraph::tests::ref::dijkstra(csr, source);
+    for (uint delta : deltas) {
+      sygraph::algorithms::SSSP sssp(graph);
+      sssp.setDelta(delta);
+      sssp.init(source);
+      sssp.run();
+      assert(sssp.getDistances() == expected);
+    }
   }
 }
 
@@ -29,4 +40,41 @@ int main() {
 
   auto device_graph = sygraph::tests::buildGraph<sygraph::memory::space::device>(q, directed, directed_props);
   runAll(q, device_graph, directed, {1});
+
+  // Unit weights on a high-diameter graph: every bucket of width 1 is one BFS level.
+  const auto grid = sygraph::tests::gen::gridGraph(60, 40);
+  auto grid_graph = sygraph::tests::buildGraph(q, grid, undirected_props);
+  runAll(q, grid_graph, grid, {0, 1234}, {0, 1, 3});
+
+  // Float weights (as the sssp example reads them), with a fractional delta.
+  const auto small = sygraph::tests::gen::randomGraph(2000, 4000, /*seed=*/53, /*directed=*/true, /*max_weight=*/100);
+  const auto& small_weights = small.getValues();
+  sygraph::formats::CSR<float, uint, uint> float_csr(
+      small.getRowOffsets(), small.getColumnIndices(), std::vector<float>(small_weights.begin(), small_weights.end()));
+  auto float_graph = sygraph::graph::build::fromCSR<sygraph::memory::space::shared>(q, float_csr, directed_props);
+  const auto expected = sygraph::tests::ref::dijkstra(small, 0);
+  for (float delta : {0.0f, 0.5f, 7.5f, 1000.0f}) {
+    sygraph::algorithms::SSSP sssp(float_graph);
+    sssp.setDelta(delta);
+    assert(sssp.getDelta() == delta);
+    sssp.init(0);
+    sssp.run();
+    const auto distances = sssp.getDistances();
+    for (size_t v = 0; v < distances.size(); ++v) {
+      if (expected[v] == std::numeric_limits<uint>::max()) {
+        assert(distances[v] == decltype(sssp)::unreachable());
+      } else {
+        assert(distances[v] == static_cast<float>(expected[v]));
+      }
+    }
+  }
+
+  // setDelta() rejects a negative width.
+  sygraph::algorithms::SSSP rejecting(float_graph);
+  bool thrown = false;
+  try {
+    rejecting.setDelta(-1.0f);
+  } catch (const std::invalid_argument&) { thrown = true; }
+  assert(thrown);
+  assert(rejecting.getDelta() == 0.0f);
 }

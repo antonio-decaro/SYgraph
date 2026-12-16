@@ -95,12 +95,18 @@ struct SSSPInstance {
  * @class SSSP
  * @brief Single Source Shortest Path (SSSP) algorithm implementation for a given graph type.
  *
- * A frontier-based, label-correcting algorithm (parallel Bellman-Ford): each iteration relaxes the out-edges of the
- * vertices whose distance improved. Edge weights should be non-negative. Distances have the graph's weight type;
- * unreachable vertices hold unreachable().
+ * By default a frontier-based, label-correcting algorithm (parallel Bellman-Ford): each iteration relaxes the
+ * out-edges of the vertices whose distance improved. With setDelta(), it runs delta-stepping instead (the near-far
+ * variant): only the vertices whose distance is below the current threshold are relaxed, the others wait in a far
+ * pile, and the threshold grows by delta when no vertex below it is left. Delta-stepping relaxes fewer edges when the
+ * weights vary; with unit weights Bellman-Ford already relaxes each edge once per improvement, so it gains nothing.
+ *
+ * Edge weights should be non-negative. Distances have the graph's weight type; unreachable vertices hold
+ * unreachable().
  *
  * @code
  * sygraph::algorithms::SSSP sssp{G};
+ * sssp.setDelta(64); // optional: delta-stepping
  * sssp.init(source);
  * sssp.run();
  * auto dist = sssp.getDistances();
@@ -120,7 +126,25 @@ public:
    *
    * @param g Reference to the graph on which the SSSP algorithm will be executed. It must outlive this object.
    */
-  SSSP(GraphType& g) : _g(g) {};
+  SSSP(GraphType& g) : _g(g){};
+
+  /**
+   * @brief Selects the algorithm that run() executes: delta-stepping with bucket width `delta`, or Bellman-Ford when
+   * `delta` is 0 (the default).
+   *
+   * A small delta processes few vertices per bucket and needs many buckets; a large one approaches Bellman-Ford. A
+   * common starting point is the average edge weight times the warp width, divided by the average degree.
+   *
+   * @param delta The bucket width; 0 selects Bellman-Ford. Must not be negative.
+   * @throws std::invalid_argument if `delta` is negative.
+   */
+  void setDelta(weight_t delta) {
+    if (delta < static_cast<weight_t>(0)) { throw std::invalid_argument("SSSP delta must not be negative"); }
+    _delta = delta;
+  }
+
+  /// @brief Returns the bucket width of delta-stepping, or 0 when run() executes Bellman-Ford.
+  weight_t getDelta() const { return _delta; }
 
   /**
    * @brief Initializes the Single Source Shortest Path (SSSP) algorithm instance.
@@ -166,6 +190,14 @@ public:
   template<bool EnableProfiling = false>
   void run() {
     if (!_instance) { throw std::runtime_error("SSSP instance not initialized"); }
+    if (_delta > static_cast<weight_t>(0)) {
+      if (useSparseFrontier()) {
+        runDeltaStepping<sygraph::frontier::frontier_type::sparse>();
+      } else {
+        runDeltaStepping<sygraph::frontier::frontier_type::mlb>();
+      }
+      return;
+    }
     if (useSparseFrontier()) {
       runSparse();
       return;
@@ -307,8 +339,100 @@ private:
     if constexpr (sygraph::profiling_enabled) { sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges()); }
   }
 
+  /// Returns `a + delta`, or unreachable() if the sum would not fit.
+  static weight_t addDelta(weight_t a, weight_t delta) { return a >= unreachable() - delta ? unreachable() : a + delta; }
+
+  /**
+   * Delta-stepping, near-far variant. The near frontier holds the vertices to relax whose distance is below
+   * `threshold`; the advance sends the vertices it improves to the near output if their distance is below the
+   * threshold and to the far pile (a sparse frontier) otherwise. When the near frontier is empty, the next bucket starts
+   * at the smallest distance in the far pile that is not below the old threshold, and filter::split() moves the
+   * vertices below the new threshold into the near frontier.
+   *
+   * A far vertex whose distance later dropped below the threshold was relaxed from the near frontier already; it stays
+   * in the far pile, is moved to the near frontier by the next split and relaxes its edges once more without effect.
+   *
+   * @tparam NearType The type of the near frontiers: `sparse` on low-degree graphs, `mlb` otherwise.
+   */
+  template<sygraph::frontier::frontier_type NearType>
+  void runDeltaStepping() {
+    using sygraph::frontier::frontier_type;
+    using sygraph::frontier::frontier_view;
+    namespace ops = sygraph::operators;
+    auto& G = _instance->G;
+    auto distances = _instance->distances;
+    const weight_t delta = _delta;
+    sycl::queue& queue = G.getQueue();
+    // Waiting for each command is only needed when the queue does not order them.
+    const bool wait_each = !queue.is_in_order();
+    // A sparse input frontier lets the advance read its size on the device.
+    constexpr auto expected_size
+        = NearType == frontier_type::sparse ? sygraph::frontier::size::infer_from_device : sygraph::frontier::size::fetch_from_memory;
+
+    auto near = sygraph::frontier::makeFrontier<frontier_view::vertex, NearType>(queue, G);
+    auto near_out = sygraph::frontier::makeFrontier<frontier_view::vertex, NearType>(queue, G);
+    auto far = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::sparse>(queue, G);
+    auto far_next = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::sparse>(queue, G);
+    near.insert(_instance->source);
+
+    weight_t threshold = addDelta(static_cast<weight_t>(0), delta);
+    size_t iter = 0;
+    while (true) {
+      // Relax the current bucket until no vertex below the threshold improves.
+      while (!near.empty()) {
+        auto far_dev = far.getDeviceFrontier();
+        const weight_t limit = threshold;
+        auto e = ops::advance::frontier<ops::load_balancer::automatic, frontier_view::vertex, frontier_view::vertex>(
+            G,
+            near,
+            near_out,
+            [=](auto src, auto dst, auto edge, auto weight) -> bool {
+              weight_t distance_to_neighbor = sygraph::sync::load(&distances[src]) + weight;
+              if (!(distance_to_neighbor < sygraph::sync::min(&distances[dst], &distance_to_neighbor))) { return false; }
+              if (distance_to_neighbor < limit) { return true; }
+              far_dev.insert(dst);
+              return false;
+            },
+            expected_size);
+        sygraph::Counters::label("advance", iter);
+        if (wait_each) { e.waitAndThrow(); }
+        sygraph::Profiler::addEvent(e, "advance");
+        sygraph::frontier::swap(near, near_out);
+        if constexpr (NearType == frontier_type::sparse) {
+          auto clear_e = near_out.clearAsync();
+          if (wait_each) { clear_e.waitAndThrow(); }
+        } else {
+          near_out.clear();
+        }
+        iter++;
+      }
+
+      if (far.empty()) { break; }
+      // The next bucket starts at the smallest distance of the far pile, skipping the empty buckets.
+      const weight_t settled = threshold;
+      weight_t next = unreachable();
+      ops::compute::reduce<frontier_view::vertex, sycl::minimum<weight_t>>(G, far, next, [=](auto v, auto& acc) {
+        const weight_t d = distances[v];
+        if (d >= settled) { acc.combine(d); }
+      }).waitAndThrow();
+      // Only stale entries are left: every vertex is settled.
+      if (next == unreachable()) { break; }
+      threshold = addDelta(next, delta);
+
+      const weight_t limit = threshold;
+      auto e = ops::filter::split(G, far, near, far_next, [=](auto v) { return distances[v] < limit; });
+      sygraph::Counters::label("split", iter);
+      if (wait_each) { e.waitAndThrow(); }
+      sygraph::Profiler::addEvent(e, "split");
+      sygraph::frontier::swap(far, far_next);
+    }
+
+    if constexpr (sygraph::profiling_enabled) { sygraph::Profiler::addVisitedEdges(_instance->getVisitedEdges()); }
+  }
+
   GraphType& _g;
   std::unique_ptr<detail::SSSPInstance<GraphType>> _instance;
+  weight_t _delta = 0;
 };
 
 } // namespace algorithms

@@ -71,6 +71,8 @@ int main(int argc, char** argv) {
   GraphOptions opts;
   CLI::App app{"SYgraph example"};
   auto source_option = configureBaseCLI(app, opts);
+  float delta = 0;
+  app.add_option("--delta", delta, "Bucket width of delta-stepping; 0 runs Bellman-Ford")->check(CLI::NonNegativeNumber);
   CLI11_PARSE(app, argc, argv);
   finalizeGraphOptions(opts, source_option);
 
@@ -86,6 +88,7 @@ int main(int argc, char** argv) {
   size_t size = G.getVertexCount();
 
   sygraph::algorithms::SSSP sssp{G};
+  sssp.setDelta(delta);
   if (opts.random_source) { opts.source = getRandomSource(size); }
   type_t sssp_source = static_cast<type_t>(opts.source);
   sssp.init(sssp_source);

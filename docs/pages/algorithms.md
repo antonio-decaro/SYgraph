@@ -83,8 +83,26 @@ for (size_t v = 0; v < dist.size(); ++v) {
 }
 ```
 
-A frontier-based, label-correcting algorithm (parallel Bellman-Ford). Each iteration relaxes the out-edges of the
-vertices whose distance improved, using an atomic minimum, then deduplicates the next frontier with a filter.
+By default a frontier-based, label-correcting algorithm (parallel Bellman-Ford). Each iteration relaxes the out-edges
+of the vertices whose distance improved, using an atomic minimum, then deduplicates the next frontier with a filter.
+
+`setDelta(delta)` (before `run()`) selects delta-stepping, near-far variant, instead. Only the vertices whose
+distance is below the current threshold are relaxed; the advance sends the others to a far pile. When none is left
+below the threshold, the next bucket starts at the smallest distance in the far pile (`compute::reduce`), the
+threshold becomes that distance plus `delta`, and `filter::split` moves the vertices below it to the near frontier.
+`setDelta(0)` returns to Bellman-Ford.
+
+```cpp
+sygraph::algorithms::SSSP sssp{G};
+sssp.setDelta(64);
+sssp.init(source);
+sssp.run();
+```
+
+Delta-stepping relaxes fewer edges than Bellman-Ford when the weights vary. With unit weights Bellman-Ford already
+relaxes each vertex once, so delta-stepping only adds the bucket bookkeeping. A small delta means many small buckets; a
+large one approaches Bellman-Ford. A common starting point is the average weight times the warp width (32), divided
+by the average degree.
 
 - Distances have the graph's weight type. Edge weights should be non-negative.
 - `unreachable()` is `std::numeric_limits<weight_t>::max()`.
