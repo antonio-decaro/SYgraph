@@ -105,7 +105,7 @@ int main() {
     expected_min = std::min<uint32_t>(expected_min, v);
   }
   uint64_t sum = 7;
-  compute::reduce<frontier_view::vertex, sycl::plus<uint64_t>>(graph, f, sum, [](auto v, auto& acc) { acc += v; }).waitAndThrow();
+  compute::reduce<frontier_view::vertex, sycl::plus<uint64_t>>(graph, f, sum, [](auto v, auto& acc) { acc += static_cast<uint64_t>(v); }).waitAndThrow();
   assert(sum == expected_sum);
   uint32_t min = std::numeric_limits<uint32_t>::max();
   compute::reduce<frontier_view::vertex, sycl::minimum<uint32_t>>(graph, f, min, [](auto v, auto& acc) { acc.combine(v); }).waitAndThrow();
@@ -115,6 +115,6 @@ int main() {
   auto empty = sygraph::frontier::makeFrontier<frontier_view::vertex, frontier_type::sparse>(q, graph);
   expectVisitedOnce(executeCounts(q, graph, empty), std::vector<bool>(n, false));
   uint64_t untouched = 42;
-  compute::reduce<frontier_view::vertex, sycl::plus<uint64_t>>(graph, empty, untouched, [](auto v, auto& acc) { acc += v; }).waitAndThrow();
+  compute::reduce<frontier_view::vertex, sycl::plus<uint64_t>>(graph, empty, untouched, [](auto v, auto& acc) { acc += static_cast<uint64_t>(v); }).waitAndThrow();
   assert(untouched == 42);
 }
