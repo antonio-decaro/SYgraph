@@ -57,8 +57,8 @@ focus a dot for the description of the graph.
 Times are medians in milliseconds of the algorithm alone, over 10 fixed sources per graph, with the graph already on
 the GPU (in memory for GAP): loading and graph construction are excluded. Each framework's own timer is used; SYgraph's
 timed region also allocates its frontiers, while Tigr and ADDS allocate and initialise everything before their timer
-starts. Tigr's time includes its virtual-node transformation of the graph, the preprocessing it runs before every
-traversal (`benchmark/README.md` details what each timer measures). Each chart shows the median time of every framework (bar,
+starts. Tigr's times on this page are its iteration loop only and do not yet include its virtual-node
+transformation of the graph, the preprocessing it runs before every traversal (`benchmark/README.md` details what each timer measures). Each chart shows the median time of every framework (bar,
 logarithmic axis) and every individual run (dots); hover over or focus a bar to read the time of each run. The table
 under each chart gives the medians and, in parentheses, SYgraph's speedup, the other framework's median divided by
 SYgraph's: bold where SYgraph is faster, below 1x where the other framework is.
