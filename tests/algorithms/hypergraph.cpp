@@ -3,6 +3,7 @@
 #include <queue>
 #include <random>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
 #include "hypergraph_fixtures.hpp"
@@ -173,9 +174,98 @@ void testRandom(sycl::queue& q) {
   assert(std::abs(sum - 1.0) < 1e-3);
 }
 
+// A low-degree hypergraph (every vertex in a few small hyperedges, like a mesh): a push search runs over sparse
+// frontiers. Its levels must match the pull search, which stays on MLB frontiers, and the bipartite graph BFS. Run on an
+// in-order queue (no per-hop waits) and on the given queue.
+void testSparsePush(sycl::queue& q) {
+  const uint n = 4000, m = 2500;
+  std::mt19937 rng(11);
+  std::uniform_int_distribution<uint> card(2, 4);
+  std::uniform_int_distribution<uint> vertex(0, n - 1);
+  std::vector<Pin> pins;
+  for (uint e = 0; e < m; ++e) {
+    for (uint i = 0, c = card(rng); i < c; ++i) { pins.emplace_back(vertex(rng), e, 1.0f); }
+  }
+  sycl::queue in_order{q.get_device(), sycl::property::queue::in_order{}};
+  for (sycl::queue* queue : {&q, &in_order}) {
+    auto H = sygraph::graph::build::fromIncidence<space::shared>(*queue, sygraph::formats::fromPins<float, uint, uint>(n, m, pins));
+    assert(static_cast<double>(H.getPinCount()) / n < sygraph::operators::automatic_degree_threshold);
+    assert(static_cast<double>(H.getPinCount()) / m < sygraph::operators::automatic_degree_threshold);
+    const uint source = std::get<0>(pins.front());
+
+    alg::HypergraphBFS bfs{H};
+    bfs.init(source);
+    const size_t levels = bfs.run(alg::bfs_direction::push);
+    assert(bfs.getPullHopCount() == 0);
+    auto vl = bfs.getVertexLevels();
+    auto el = bfs.getHyperedgeLevels();
+
+    bfs.init(source);
+    assert(bfs.run(alg::bfs_direction::pull) == levels);
+    assert(bfs.getVertexLevels() == vl);
+    assert(bfs.getHyperedgeLevels() == el);
+
+    auto G = sygraph::graph::build::toBipartiteGraph(H);
+    sygraph::algorithms::BFS gbfs{G};
+    gbfs.init(source);
+    gbfs.run();
+    auto dist = gbfs.getDistances();
+    const auto unreached_dist = G.getVertexCount() + 1;
+    for (uint v = 0; v < n; ++v) { assert(vl[v] == alg::HypergraphBFS<decltype(H)>::unreached() ? dist[v] == unreached_dist : dist[v] == 2 * vl[v]); }
+    for (uint e = 0; e < m; ++e) {
+      assert(el[e] == alg::HypergraphBFS<decltype(H)>::unreached() ? dist[n + e] == unreached_dist : dist[n + e] == 2 * el[e] + 1);
+    }
+  }
+}
+
+// 32-bit vertex and hyperedge ids with 64-bit pin offsets give the same results as 32-bit offsets.
+void testMixedTypes(sycl::queue& q) {
+  using MixedPin = std::tuple<uint32_t, uint32_t, float>;
+  const uint n = 1500, m = 500;
+  auto pins = randomPins(n, m, 3);
+  std::vector<MixedPin> mixed_pins(pins.begin(), pins.end());
+  auto H = sygraph::graph::build::fromIncidence<space::shared>(q, sygraph::formats::fromPins<float, uint, uint>(n, m, pins));
+  auto W = sygraph::graph::build::fromIncidence<space::shared>(q, sygraph::formats::fromPins<float, uint32_t, uint64_t>(n, m, mixed_pins));
+  static_assert(std::is_same_v<typename decltype(W)::vertex_t, uint32_t>);
+  static_assert(std::is_same_v<typename decltype(W)::edge_t, uint64_t>);
+  assert(W.getPinCount() == H.getPinCount());
+
+  const uint source = std::get<0>(pins.front());
+  for (auto d : {alg::bfs_direction::push, alg::bfs_direction::pull, alg::bfs_direction::hybrid}) {
+    alg::HypergraphBFS bfs{H};
+    alg::HypergraphBFS wbfs{W};
+    bfs.init(source);
+    wbfs.init(source);
+    assert(bfs.run(d) == wbfs.run(d));
+    assert(bfs.getVertexLevels() == wbfs.getVertexLevels());
+    assert(bfs.getHyperedgeLevels() == wbfs.getHyperedgeLevels());
+  }
+
+  alg::HypergraphCC cc{H};
+  alg::HypergraphCC wcc{W};
+  cc.init();
+  wcc.init();
+  cc.run();
+  wcc.run();
+  assert(cc.getVertexLabels() == wcc.getVertexLabels());
+  assert(cc.getHyperedgeLabels() == wcc.getHyperedgeLabels());
+
+  alg::HypergraphPR pr{H};
+  alg::HypergraphPR wpr{W};
+  pr.init(0.85f, 0.0f, 30);
+  wpr.init(0.85f, 0.0f, 30);
+  pr.run();
+  wpr.run();
+  auto ranks = pr.getRanks();
+  auto wranks = wpr.getRanks();
+  for (uint v = 0; v < n; ++v) { assert(std::abs(ranks[v] - wranks[v]) < 1e-6); }
+}
+
 int main() {
   auto q = sygraph::tests::makeQueue();
   testSmall(q);
   testRandom(q);
+  testSparsePush(q);
+  testMixedTypes(q);
   return 0;
 }

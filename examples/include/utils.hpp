@@ -40,20 +40,45 @@ inline sycl::queue makeQueue() {
   }
 }
 
-struct GraphOptions {
+/// @brief Run-time options shared by the graph and hypergraph examples: profiling output, counters, work-group size.
+struct RuntimeOptions {
+  bool profile_summary = false;
+  bool profile_detailed = false;
+  size_t work_group_size = 0; // 0 keeps the library default
+  std::string counters_path;  // where to write the work counters; empty: not written
+};
+
+struct GraphOptions : RuntimeOptions {
   bool print_output = false;
   bool validate = false;
   bool binary_format = false;
   bool matrix_market = false;
   bool undirected = false;
-  bool profile_summary = false;
-  bool profile_detailed = false;
   bool random_source = true;
   std::string path;
   size_t source = 0;
-  size_t work_group_size = 0; // 0 keeps the library default
-  std::string counters_path;  // where to write the work counters; empty: not written
 };
+
+/// @brief Adds the run-time flags: -v and -V (profiling), -w (work-group size), --counters (when built with counters).
+inline void configureRuntimeCLI(CLI::App& app, RuntimeOptions& opts) {
+  auto* profile_summary_flag = app.add_flag("-v", opts.profile_summary, "Print grouped kernel timing summary");
+  auto* profile_detailed_flag = app.add_flag("-V", opts.profile_detailed, "Print detailed timing for each kernel invocation");
+  if ((profile_summary_flag != nullptr) && (profile_detailed_flag != nullptr)) {
+    profile_summary_flag->excludes(profile_detailed_flag);
+    profile_detailed_flag->excludes(profile_summary_flag);
+  }
+
+  app.add_option("-w,--wg-size", opts.work_group_size, "Work-group size of the kernels (default: 512)")->check(CLI::PositiveNumber);
+
+  if constexpr (sygraph::counters_enabled) {
+    app.add_option("--counters", opts.counters_path, "Write the per-launch work counters of the operators to this JSON file");
+  }
+}
+
+/// @brief Applies the run-time options to the library. Call it after parsing the command line.
+inline void applyRuntimeOptions(const RuntimeOptions& opts) {
+  if (opts.work_group_size > 0) { sygraph::config::setWorkGroupSize(opts.work_group_size); }
+}
 
 inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
   auto* binary_flag = app.add_flag("-b,--binary", opts.binary_format, "Treat input as binary CSR format");
@@ -64,12 +89,6 @@ inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
   }
 
   app.add_flag("-p,--print", opts.print_output, "Print algorithm output to stdout");
-  auto* profile_summary_flag = app.add_flag("-v", opts.profile_summary, "Print grouped kernel timing summary");
-  auto* profile_detailed_flag = app.add_flag("-V", opts.profile_detailed, "Print detailed timing for each kernel invocation");
-  if ((profile_summary_flag != nullptr) && (profile_detailed_flag != nullptr)) {
-    profile_summary_flag->excludes(profile_detailed_flag);
-    profile_detailed_flag->excludes(profile_summary_flag);
-  }
 
   app.add_flag("-c,--validate", opts.validate, "Validate algorithm output against CPU implementation");
   app.add_flag("-u,--undirected", opts.undirected, "Treat input COO as an undirected graph");
@@ -77,11 +96,7 @@ inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
   CLI::Option* source_opt = app.add_option("-s,--source", opts.source, "Specify the source vertex");
   source_opt->check(CLI::NonNegativeNumber);
 
-  app.add_option("-w,--wg-size", opts.work_group_size, "Work-group size of the kernels (default: 512)")->check(CLI::PositiveNumber);
-
-  if constexpr (sygraph::counters_enabled) {
-    app.add_option("--counters", opts.counters_path, "Write the per-launch work counters of the operators to this JSON file");
-  }
+  configureRuntimeCLI(app, opts);
 
   app.add_option("graph", opts.path, "Path to the graph file")->required();
 
@@ -90,7 +105,7 @@ inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
 
 inline void finalizeGraphOptions(GraphOptions& opts, CLI::Option* source_opt) {
   opts.random_source = (source_opt == nullptr) || source_opt->count() <= 0;
-  if (opts.work_group_size > 0) { sygraph::config::setWorkGroupSize(opts.work_group_size); }
+  applyRuntimeOptions(opts);
 }
 
 template<typename ValueT, typename IndexT, typename OffsetT>
@@ -253,7 +268,7 @@ inline std::string failString() {
   return "\033[1;31mFailed\033[0m";
 }
 
-inline void printProfilingOutput(const GraphOptions& opts) {
+inline void printProfilingOutput(const RuntimeOptions& opts) {
   if (opts.profile_detailed) {
     sygraph::Profiler::print(true);
   } else if (opts.profile_summary) {

@@ -10,8 +10,10 @@
 #include "sygraph/operators/config.hpp"
 #include <sycl/sycl.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
@@ -20,8 +22,6 @@
 #include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/memory.hpp>
 #include <sygraph/utils/profiler.hpp>
-#include <cstdint>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -519,11 +519,17 @@ public:
   /**
    * @brief Runs the search. Returns the number of levels processed.
    *
+   * A push search on a hypergraph whose vertex degrees and hyperedge cardinalities are both low on average runs over
+   * sparse frontiers, as BFS does on low-degree graphs: each level then costs time proportional to its frontier.
+   *
    * @param direction Push, pull or hybrid (see bfs_direction).
    * @param alpha Hybrid only: a hop pulls when its frontier holds more than `side / alpha` elements.
    */
   size_t run(bfs_direction direction = bfs_direction::push, float alpha = 20.0f) {
     if (_vlevel == nullptr) { throw std::runtime_error("HypergraphBFS instance not initialized"); }
+    _pull_hops = 0;
+    if (direction == bfs_direction::push && useSparseFrontier()) { return runSparsePush(); }
+
     auto& q = _h.getQueue();
     using fv = frontier::frontier_view;
     using ft = frontier::frontier_type;
@@ -534,64 +540,63 @@ public:
     auto vout = frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.vertices());
     auto ef = frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.hyperedges());
     vin.insert(_source);
-    _pull_hops = 0;
+
+    // Pull hops need the unvisited elements of each side as candidates. A claim removes its element, whatever the
+    // direction of the hop. Push-only searches never pull, so they do not track them.
+    const bool track = direction != bfs_direction::push;
+    std::optional<decltype(vin)> vcand;
+    std::optional<decltype(ef)> ecand;
+    if (track) {
+      vcand.emplace(frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.vertices()));
+      ecand.emplace(frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.hyperedges()));
+      fillAll(*vcand, _h.getVertexCount());
+      fillAll(*ecand, _h.getHyperedgeCount());
+      vcand->remove(_source);
+    }
+    auto vcand_dev = track ? vcand->getDeviceFrontier() : vout.getDeviceFrontier();
+    auto ecand_dev = track ? ecand->getDeviceFrontier() : ef.getDeviceFrontier();
+
+    auto pulls = [&](const auto& f, size_t side) {
+      if (direction == bfs_direction::hybrid) { return static_cast<float>(f.size()) > static_cast<float>(side) / alpha; }
+      return direction == bfs_direction::pull;
+    };
 
     level_t* vlevel = _vlevel;
     level_t* elevel = _elevel;
     level_t level = 0;
-
-    if (direction == bfs_direction::push) {
-      while (!vin.empty()) {
-        operators::advance::expand(
-            _h,
-            vin,
-            ef,
-            vout,
-            [=](auto, auto e, auto, auto) -> bool { return claim(elevel + e, level); },
-            [=](auto, auto v, auto, auto) -> bool { return claim(vlevel + v, level + 1); });
-        frontier::swap(vin, vout);
-        vout.clear();
-        ++level;
-      }
-      return level;
-    }
-
-    // Pull needs the unvisited elements of each side as candidates. A claim removes its element, in both directions.
-    auto vcand = frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.vertices());
-    auto ecand = frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.hyperedges());
-    fillAll(vcand, _h.getVertexCount());
-    fillAll(ecand, _h.getHyperedgeCount());
-    vcand.remove(_source);
-    auto vcand_dev = vcand.getDeviceFrontier();
-    auto ecand_dev = ecand.getDeviceFrontier();
-
-    auto pulls = [&](const auto& f, size_t side) {
-      return direction == bfs_direction::pull || static_cast<float>(f.size()) > static_cast<float>(side) / alpha;
-    };
-
     while (!vin.empty()) {
-      auto to_hyperedge = [=](auto e, auto, auto, auto) -> bool { return claimAndRemove(elevel + e, level, ecand_dev, e); };
-      auto to_vertex = [=](auto v, auto, auto, auto) -> bool { return claimAndRemove(vlevel + v, level + 1, vcand_dev, v); };
-
+      // Vertices -> hyperedges: the hyperedges reached get this level.
+      sygraph::Event e;
       if (pulls(vin, _h.getVertexCount())) {
-        operators::advance::frontier<dir::pull, lb::workgroup_mapped, fv::vertex, fv::vertex>(_h.vertices(), vin, ecand, ef, std::move(to_hyperedge))
-            .waitAndThrow();
+        e = operators::advance::frontier<dir::pull, lb::workgroup_mapped, fv::vertex, fv::vertex>(
+            _h.vertices(), vin, *ecand, ef, [=](auto he, auto, auto, auto) -> bool {
+              return claimAndRemove(elevel + he, level, ecand_dev, he, true);
+            });
+        sygraph::Counters::label("pull_to_hyperedges", level);
         ++_pull_hops;
       } else {
-        operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(
-            _h.vertices(), vin, ef, [=](auto, auto e, auto, auto) -> bool { return claimAndRemove(elevel + e, level, ecand_dev, e); })
-            .waitAndThrow();
+        e = operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(
+            _h.vertices(), vin, ef, [=](auto, auto he, auto, auto) -> bool { return claimAndRemove(elevel + he, level, ecand_dev, he, track); });
+        sygraph::Counters::label("push_to_hyperedges", level);
       }
+      e.waitAndThrow();
+      sygraph::Profiler::addEvent(e, "advance_to_hyperedges");
 
+      // Hyperedges -> vertices: the vertices reached get the next level.
       if (pulls(ef, _h.getHyperedgeCount())) {
-        operators::advance::frontier<dir::pull, lb::workgroup_mapped, fv::vertex, fv::vertex>(_h.hyperedges(), ef, vcand, vout, std::move(to_vertex))
-            .waitAndThrow();
+        e = operators::advance::frontier<dir::pull, lb::workgroup_mapped, fv::vertex, fv::vertex>(
+            _h.hyperedges(), ef, *vcand, vout, [=](auto v, auto, auto, auto) -> bool {
+              return claimAndRemove(vlevel + v, level + 1, vcand_dev, v, true);
+            });
+        sygraph::Counters::label("pull_to_vertices", level);
         ++_pull_hops;
       } else {
-        operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(
-            _h.hyperedges(), ef, vout, [=](auto, auto v, auto, auto) -> bool { return claimAndRemove(vlevel + v, level + 1, vcand_dev, v); })
-            .waitAndThrow();
+        e = operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(
+            _h.hyperedges(), ef, vout, [=](auto, auto v, auto, auto) -> bool { return claimAndRemove(vlevel + v, level + 1, vcand_dev, v, track); });
+        sygraph::Counters::label("push_to_vertices", level);
       }
+      e.waitAndThrow();
+      sygraph::Profiler::addEvent(e, "advance_to_vertices");
 
       ef.clear();
       frontier::swap(vin, vout);
@@ -611,6 +616,65 @@ public:
   std::vector<level_t> getHyperedgeLevels() const { return copy(_elevel, _h.getHyperedgeCount()); }
 
 private:
+  /**
+   * Whether a push search should use sparse frontiers: when both the average vertex degree and the average hyperedge
+   * cardinality are below the threshold of the automatic load balancer, as BFS does on graphs. Such hypergraphs have many
+   * small levels, whose per-level costs grow with the hypergraph in the MLB frontier.
+   */
+  bool useSparseFrontier() const {
+    const auto pins = static_cast<double>(_h.getPinCount());
+    const double vertex_degree = pins / static_cast<double>(std::max<size_t>(1, _h.getVertexCount()));
+    const double hyperedge_cardinality = pins / static_cast<double>(std::max<size_t>(1, _h.getHyperedgeCount()));
+    return std::max(vertex_degree, hyperedge_cardinality) < sygraph::operators::automatic_degree_threshold;
+  }
+
+  /**
+   * Push search over sparse frontiers. Both hops use the automatic load balancer, which picks the sub-group mapping on
+   * the low-degree side views. On an in-order queue the only host synchronisation per level is the loop condition.
+   */
+  size_t runSparsePush() {
+    using fv = frontier::frontier_view;
+    using ft = frontier::frontier_type;
+    using lb = operators::load_balancer;
+    auto& q = _h.getQueue();
+    // Waiting for each command is only needed when the queue does not order them.
+    const bool wait_each = !q.is_in_order();
+
+    auto vin = frontier::makeFrontier<fv::vertex, ft::sparse>(q, _h.vertices());
+    auto vout = frontier::makeFrontier<fv::vertex, ft::sparse>(q, _h.vertices());
+    auto ef = frontier::makeFrontier<fv::vertex, ft::sparse>(q, _h.hyperedges());
+    vin.insert(_source);
+
+    level_t* vlevel = _vlevel;
+    level_t* elevel = _elevel;
+    level_t level = 0;
+    while (!vin.empty()) {
+      auto e = operators::advance::frontier<lb::automatic, fv::vertex, fv::vertex>(
+          _h.vertices(), vin, ef, [=](auto, auto he, auto, auto) -> bool { return claim(elevel + he, level); }, frontier::size::infer_from_device);
+      sygraph::Counters::label("push_to_hyperedges", level);
+      if (wait_each) { e.waitAndThrow(); }
+      sygraph::Profiler::addEvent(e, "advance_to_hyperedges");
+
+      e = operators::advance::frontier<lb::automatic, fv::vertex, fv::vertex>(
+          _h.hyperedges(),
+          ef,
+          vout,
+          [=](auto, auto v, auto, auto) -> bool { return claim(vlevel + v, level + 1); },
+          frontier::size::infer_from_device);
+      sygraph::Counters::label("push_to_vertices", level);
+      if (wait_each) { e.waitAndThrow(); }
+      sygraph::Profiler::addEvent(e, "advance_to_vertices");
+
+      frontier::swap(vin, vout);
+      auto clear_e = vout.clearAsync();
+      if (wait_each) { clear_e.waitAndThrow(); }
+      clear_e = ef.clearAsync();
+      if (wait_each) { clear_e.waitAndThrow(); }
+      ++level;
+    }
+    return level;
+  }
+
   // Sets *slot to value if it is still unreached; true for exactly one caller.
   static SYCL_EXTERNAL bool claim(level_t* slot, level_t value) {
     sycl::atomic_ref<level_t, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(*slot);
@@ -618,11 +682,11 @@ private:
     return ref.compare_exchange_strong(expected, value);
   }
 
-  // As claim(), and also removes `id` from the candidates of later pull hops.
+  // As claim(), and with `track` also removes `id` from the candidates of later pull hops.
   template<typename CandidatesT>
-  static SYCL_EXTERNAL bool claimAndRemove(level_t* slot, level_t value, const CandidatesT& candidates, uint32_t id) {
+  static SYCL_EXTERNAL bool claimAndRemove(level_t* slot, level_t value, const CandidatesT& candidates, vertex_t id, bool track) {
     if (!claim(slot, value)) { return false; }
-    candidates.remove(id);
+    if (track) { candidates.remove(id); }
     return true;
   }
 
@@ -630,7 +694,7 @@ private:
   void fillAll(FrontierT& f, size_t n) {
     if (n == 0) { return; }
     auto dev = f.getDeviceFrontier();
-    _h.getQueue().parallel_for(sycl::range<1>(n), [=](sycl::id<1> i) { dev.insert(static_cast<uint32_t>(i[0])); }).wait();
+    _h.getQueue().parallel_for(sycl::range<1>(n), [=](sycl::id<1> i) { dev.insert(static_cast<vertex_t>(i[0])); }).wait();
   }
 
   std::vector<level_t> copy(const level_t* src, size_t n) const {

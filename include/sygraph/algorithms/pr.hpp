@@ -580,36 +580,42 @@ public:
       *dangling = 0;
       *delta = 0;
 
-      q.submit([&](sycl::handler& cgh) {
-         cgh.parallel_for(sycl::range<1>(n), sycl::reduction(dangling, sycl::plus<RankT>()), [=](sycl::id<1> i, auto& sum) {
-           if (degree[i] == RankT(0)) { sum += rank[i]; }
-         });
-       }).wait();
+      auto ev = q.submit([&](sycl::handler& cgh) {
+        cgh.parallel_for(sycl::range<1>(n), sycl::reduction(dangling, sycl::plus<RankT>()), [=](sycl::id<1> i, auto& sum) {
+          if (degree[i] == RankT(0)) { sum += rank[i]; }
+        });
+      });
+      ev.wait();
+      sygraph::Profiler::addEvent(ev, "HypergraphPR::Dangling");
 
       if (m > 0) {
-        q.parallel_for(sycl::range<1>(m), [=](sycl::id<1> i) {
-           auto e = static_cast<vertex_t>(i[0]);
-           size_t card = csc.getDegree(e);
-           RankT sum = 0;
-           for (auto it = csc.begin(e); it != csc.end(e); ++it) {
-             if (degree[*it] > RankT(0)) { sum += rank[*it] / degree[*it]; }
-           }
-           RankT w = hw ? static_cast<RankT>(hw[e]) : RankT(1);
-           erank[e] = card > 0 ? w * sum / static_cast<RankT>(card) : RankT(0);
-         }).wait();
+        ev = q.parallel_for(sycl::range<1>(m), [=](sycl::id<1> i) {
+          auto e = static_cast<vertex_t>(i[0]);
+          size_t card = csc.getDegree(e);
+          RankT sum = 0;
+          for (auto it = csc.begin(e); it != csc.end(e); ++it) {
+            if (degree[*it] > RankT(0)) { sum += rank[*it] / degree[*it]; }
+          }
+          RankT w = hw ? static_cast<RankT>(hw[e]) : RankT(1);
+          erank[e] = card > 0 ? w * sum / static_cast<RankT>(card) : RankT(0);
+        });
+        ev.wait();
+        sygraph::Profiler::addEvent(ev, "HypergraphPR::Hyperedges");
       }
 
       const RankT base = (RankT(1) - d) * inv_n + d * (*dangling) * inv_n;
-      q.submit([&](sycl::handler& cgh) {
-         cgh.parallel_for(sycl::range<1>(n), sycl::reduction(delta, sycl::plus<RankT>()), [=](sycl::id<1> i, auto& diff) {
-           auto v = static_cast<vertex_t>(i[0]);
-           RankT sum = 0;
-           for (auto it = csr.begin(v); it != csr.end(v); ++it) { sum += erank[*it]; }
-           RankT r = base + d * sum;
-           next[v] = r;
-           diff += sycl::fabs(r - rank[v]);
-         });
-       }).wait();
+      ev = q.submit([&](sycl::handler& cgh) {
+        cgh.parallel_for(sycl::range<1>(n), sycl::reduction(delta, sycl::plus<RankT>()), [=](sycl::id<1> i, auto& diff) {
+          auto v = static_cast<vertex_t>(i[0]);
+          RankT sum = 0;
+          for (auto it = csr.begin(v); it != csr.end(v); ++it) { sum += erank[*it]; }
+          RankT r = base + d * sum;
+          next[v] = r;
+          diff += sycl::fabs(r - rank[v]);
+        });
+      });
+      ev.wait();
+      sygraph::Profiler::addEvent(ev, "HypergraphPR::Vertices");
 
       std::swap(_rank, _next);
       ++iter;

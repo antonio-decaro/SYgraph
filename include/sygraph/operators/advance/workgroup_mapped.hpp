@@ -221,8 +221,8 @@ sygraph::Event launchBitmapKernel(
   using graph_dev_t = decltype(launch.graph_dev);
   using vertex_t = typename graph_dev_t::vertex_t;
   using edge_t = typename graph_dev_t::edge_t;
-  using context_t =
-      WorkgroupMappedContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier), vertex_t, Candidates>;
+  using context_t
+      = WorkgroupMappedContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier), vertex_t, Candidates>;
   const context_t context = [&] {
     if constexpr (Candidates) {
       return context_t{launch.num_nodes, launch.in_dev_frontier, launch.out_dev_frontier, sources->getDeviceFrontier()};

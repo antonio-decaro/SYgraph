@@ -360,14 +360,15 @@ sygraph::Event frontier(GraphT& graph,
  *
  * @tparam VertexLb Load balancer for the vertex-to-hyperedge hop.
  * @tparam HyperedgeLb Load balancer for the hyperedge-to-vertex hop. Hyperedge cardinalities are usually more skewed than
- *         vertex degrees, so a balancing strategy (the default) matters most here.
+ *         vertex degrees, so a balancing strategy matters most here. Both default to `automatic`: `workgroup_mapped` on
+ *         `mlb` frontiers, and `subgroup_mapped` on `sparse` frontiers when the side view's average degree is low.
  * The functors are taken by value: the advance kernels capture their functor by value and reject lvalue references, so
  * callers can pass the same named lambda on every iteration.
  *
  * @return The event of the second hop, already waited on.
  */
-template<operators::load_balancer VertexLb = operators::load_balancer::workgroup_mapped,
-         operators::load_balancer HyperedgeLb = operators::load_balancer::workgroup_mapped,
+template<operators::load_balancer VertexLb = operators::load_balancer::automatic,
+         operators::load_balancer HyperedgeLb = operators::load_balancer::automatic,
          typename HypergraphT,
          typename T,
          frontier::frontier_type FT,

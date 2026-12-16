@@ -72,17 +72,20 @@ int main(int argc, char** argv) {
   float alpha = 20.0f;
   bool check = false;
   IncidenceOptions input;
+  RuntimeOptions runtime;
   CLI::App app{"SYgraph hypergraph BFS example"};
   app.add_option("hypergraph", path, "Input file: COO pin list by default; -m, -b, --hgr or the extension pick another format")->required();
   configureIncidenceCLI(app, input);
+  configureRuntimeCLI(app, runtime);
   app.add_option("-s,--source", source, "Source vertex");
   app.add_option("--advance", direction, "Advance direction (push|pull|hybrid)")->check(CLI::IsMember({"push", "pull", "hybrid"}));
   app.add_option("--alpha", alpha, "Hybrid only: pull when the frontier holds more than side / alpha elements")->check(CLI::PositiveNumber);
   app.add_flag("-c,--validate", check, "Validate algorithm output against CPU implementation");
   CLI11_PARSE(app, argc, argv);
+  applyRuntimeOptions(runtime);
 
-  sycl::queue q{sycl::default_selector_v, sycl::property::queue::in_order{}};
-  std::cerr << "[*] Device: " << q.get_device().get_info<sycl::info::device::name>() << std::endl;
+  sycl::queue q = makeQueue();
+  printDeviceInfo(q, "[*] ");
 
   std::cerr << "[*] Reading " << path << std::endl;
   sygraph::graph::HypergraphProperties properties;
@@ -93,27 +96,32 @@ int main(int argc, char** argv) {
 
   sygraph::algorithms::HypergraphBFS bfs{H};
   bfs.init(source);
-  auto start = std::chrono::high_resolution_clock::now();
   using bfs_direction = sygraph::algorithms::bfs_direction;
   auto d = direction == "pull" ? bfs_direction::pull : direction == "hybrid" ? bfs_direction::hybrid : bfs_direction::push;
+  HostTimer timer;
+  timer.start(q);
   size_t levels = bfs.run(d, alpha);
-  auto end = std::chrono::high_resolution_clock::now();
+  timer.stop(q);
 
   auto vlevels = bfs.getVertexLevels();
   size_t reached = 0;
   for (auto l : vlevels) { reached += l != decltype(bfs)::unreached(); }
   std::cout << "Levels: " << levels << ", reached vertices: " << reached << "/" << vlevels.size() << ", pull hops: " << bfs.getPullHopCount()
             << std::endl;
-  std::cout << "Time: " << std::chrono::duration<double, std::milli>(end - start).count() << " ms" << std::endl;
 
+  bool ok = true;
   if (check) {
     auto validation_start = std::chrono::high_resolution_clock::now();
-    bool ok = validate(H, bfs, source);
+    ok = validate(H, bfs, source);
     auto validation_end = std::chrono::high_resolution_clock::now();
     std::cout << "Validation: [" << (ok ? successString() : failString())
               << "] | Validation Time: " << std::chrono::duration_cast<std::chrono::milliseconds>(validation_end - validation_start).count() << " ms"
               << std::endl;
-    if (!ok) { return 1; }
   }
-  return 0;
+
+  printProfilingOutput(runtime);
+  // Profiling events must be released before queue/runtime teardown at exit.
+  clearProfilingOutput();
+  timer.print();
+  return ok ? 0 : 1;
 }

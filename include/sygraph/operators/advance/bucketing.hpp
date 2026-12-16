@@ -264,8 +264,8 @@ sygraph::Event launchBitmapKernel(
 
   using element_t = advance_element_t<InFW, GraphT>;
   using vertex_t = typename decltype(launch.graph_dev)::vertex_t;
-  using context_t =
-      BucketingContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier), vertex_t, Candidates>;
+  using context_t
+      = BucketingContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier), vertex_t, Candidates>;
   const context_t context = [&] {
     if constexpr (Candidates) {
       return context_t{launch.num_nodes, launch.in_dev_frontier, launch.out_dev_frontier, sources->getDeviceFrontier()};
