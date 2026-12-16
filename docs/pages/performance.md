@@ -138,6 +138,16 @@ pulling to pay off, and the per-level bookkeeping of the hybrid costs more than 
 \endhtmlonly
 
 <!-- perf-table:hybrid -->
+| Graph | Push (ms) | Hybrid, α=1 β=10 (ms) | Best α | Best β | Hybrid, best (ms) | Pull levels (best) |
+|-------|-----:|-----:|-----:|-----:|-----:|-----:|
+| roadNet-CA | 31.7 | 42.5 (0.75x) | 10 | 10k | 42.3 (0.75x) | 0 of 703 |
+| road_usa | 417.2 | 529.0 (0.79x) | 1 | 1 | 525.2 (0.79x) | 0 of 6037 |
+| hollywood-2009 | 3.7 | 2.8 (**1.34x**) | 1 | 100k | 2.7 (**1.36x**) | 5 of 9 |
+| soc-LiveJournal1 | 7.5 | 6.8 (**1.11x**) | 1 | 1 | 6.5 (**1.14x**) | 2 of 16 |
+| soc-orkut | 12.6 | 6.5 (**1.92x**) | 1 | 10 | 6.5 (**1.92x**) | 2 of 8 |
+| kron_g500-logn21 | 11.1 | 4.3 (**2.58x**) | 5 | 1 | 4.2 (**2.64x**) | 2 of 6 |
+| indochina-2004 | 10.3 | 10.2 (**1.01x**) | 1 | 1 | 10.1 (**1.01x**) | 1 of 41 |
+| soc-twitter-2010 | 58.0 | 30.4 (**1.91x**) | 1 | 10 | 30.4 (**1.91x**) | 3 of 17 |
 <!-- perf-table:hybrid -->
 
 ## Reproducing the results {#perf_reproduce}
