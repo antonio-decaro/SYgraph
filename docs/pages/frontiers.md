@@ -33,7 +33,7 @@ no frontier", and `none` means "no output frontier".
 | `frontier_type` | Status | Description |
 |-----------------|--------|-------------|
 | `mlb` (default) | **Recommended** | Multi-level bitmap. Supported by every operator except `intersection`. |
-| `sparse` | For high-diameter graphs | List of the elements plus a flat bitmap. Per-level costs proportional to the frontier. Push `advance` only; no `remove`. |
+| `sparse` | For high-diameter graphs | List of the elements plus a flat bitmap. Per-level costs proportional to the frontier. Push `advance`, `filter::external`, `filter::split` and `compute`; no `remove`, so no `filter::inplace`. |
 | `bitmap` | Deprecated | Single-level bitmap. Required only by `intersection::execute`. |
 
 ### How the multi-level bitmap works
@@ -61,7 +61,7 @@ idle. The `sparse` frontier keeps a **list** of its elements next to a flat bitm
 
 - `insert(v)` sets `v`'s bit with an atomic fetch-or and, if the bit was not set, appends `v` to the list. The bitmap
   only deduplicates: each element is listed once. On the device, `insert` returns whether `v` was added.
-- A push advance launches one work-item per listed element.
+- A push advance launches one work-item per listed element; filters and compute operators stride over the list.
 - `size()` and `empty()` read the list counter (one 4-byte copy).
 - `clear()` resets only the bitmap words of the listed elements, then the counter; `clearAsync()` does the same
   without waiting.
@@ -69,8 +69,9 @@ idle. The `sparse` frontier keeps a **list** of its elements next to a flat bitm
 On scale-free graphs, whose middle levels insert millions of vertices, listing every insert costs more than it saves:
 use `mlb` there. The push BFS picks the frontier type by the graph's average degree.
 
-Frontier types can be mixed where an operator only inserts into its output: e.g. a push advance can read a `sparse`
-frontier and write into an `mlb` one. The device views of all frontier types satisfy
+Frontier types can be mixed where an operator only inserts into its output: e.g. a push advance or a
+`filter::external` can read a `sparse` frontier and write into an `mlb` one, and `filter::split` can write its two
+outputs into frontiers of different types. The device views of all frontier types satisfy
 `sygraph::frontier::ElementFrontierDevice` (`insert(v)` and `check(v)`).
 
 ### Set operations
@@ -97,10 +98,10 @@ These methods are called from host code. Each one launches a small kernel; excep
 | Method | Effect |
 |--------|--------|
 | `insert(v)` | Activates `v` |
-| `remove(v)` | Deactivates `v` |
+| `remove(v)` | Deactivates `v` (not on `sparse`) |
 | `check(v)` | Returns whether `v` is active |
 | `empty()` | Returns `true` if no element is active |
-| `size()` | Number of active elements (a population count) |
+| `size()` | Number of active elements (a population count; on `sparse`, the list counter) |
 | `clear()` | Deactivates every element |
 | `merge(other)` | Union: `this ∪= other`. Non-blocking: returns an event |
 | `intersect(other)` | Intersection: `this ∩= other`. Non-blocking: returns an event |
@@ -130,10 +131,10 @@ use atomic operations on the bitmap words.
 
 | Method | Effect |
 |--------|--------|
-| `insert(v)` | Activates `v` |
-| `remove(v)` | Deactivates `v` |
+| `insert(v)` | Activates `v` (on `sparse`, returns whether `v` was added) |
+| `remove(v)` | Deactivates `v` (not on `sparse`) |
 | `check(v)` | Returns whether `v` is active |
-| `set(v, value)` | `insert` or `remove` depending on `value` |
+| `set(v, value)` | `insert` or `remove` depending on `value` (not on `sparse`) |
 
 Example: activate every vertex whose degree is at most `k` in one kernel (the K-core algorithm uses this pattern):
 

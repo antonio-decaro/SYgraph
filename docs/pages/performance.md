@@ -78,7 +78,8 @@ Push traversal in all frameworks.
 
 ## Single-source shortest paths {#perf_sssp}
 
-Road networks use the sparse-frontier path of SYgraph (average degree below 8). On soc-LiveJournal1 Gunrock is
+SYgraph runs `SSSP_BellmanFord`, the default of the `sssp` example. Road networks use its sparse-frontier path
+(average degree below 8). On soc-LiveJournal1 Gunrock is
 faster than SYgraph; a second run confirmed it.
 
 \htmlonly

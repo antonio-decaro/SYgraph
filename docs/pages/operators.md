@@ -207,7 +207,7 @@ Clears `out`, then inserts every active vertex of `in` for which the predicate r
 and `out` may have another type than `in`.
 
 ```cpp
-// Keep only the vertices not yet visited in this iteration (SSSP uses this to deduplicate).
+// Keep only the vertices not yet visited in this iteration (Bellman-Ford SSSP uses this to deduplicate).
 // Note: `out` is the input here.
 ops::filter::external(G, out, in, [=](auto v) -> bool {
   if (visited[v] == iter) return false;
@@ -330,7 +330,7 @@ inside an advance functor.
 ## Fusing work into operators
 
 Because the functor body is compiled into the operator's kernel, put as much per-element work as possible inside it.
-In SSSP, the relaxation is the advance functor:
+In Bellman-Ford SSSP, the relaxation is the advance functor:
 
 ```cpp
 ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, frontier_view::vertex>(
