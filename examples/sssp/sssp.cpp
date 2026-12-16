@@ -4,11 +4,14 @@
  */
 #include "../include/utils.hpp"
 #include <CLI/CLI.hpp>
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <queue>
 #include <random>
+#include <string>
 #include <sycl/sycl.hpp>
 #include <sygraph/sygraph.hpp>
 #include <utility>
@@ -71,10 +74,19 @@ int main(int argc, char** argv) {
   GraphOptions opts;
   CLI::App app{"SYgraph example"};
   auto source_option = configureBaseCLI(app, opts);
-  float delta = 0;
-  app.add_option("--delta", delta, "Bucket width of delta-stepping; 0 runs Bellman-Ford")->check(CLI::NonNegativeNumber);
+  std::string algorithm = "bellman-ford";
+  float delta = 32;
+  app.add_option("--algorithm", algorithm, "Select the SSSP algorithm (bellman-ford|delta-stepping)")
+      ->check(CLI::IsMember({"bellman-ford", "delta-stepping"}, CLI::ignore_case));
+  auto* delta_option = app.add_option("--delta", delta, "Bucket width of delta-stepping (default: 32)")->check(CLI::PositiveNumber);
   CLI11_PARSE(app, argc, argv);
   finalizeGraphOptions(opts, source_option);
+  std::transform(algorithm.begin(), algorithm.end(), algorithm.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  const bool delta_stepping = algorithm == "delta-stepping";
+  if (!delta_stepping && delta_option->count() > 0) {
+    std::cerr << "--delta applies only to --algorithm delta-stepping" << std::endl;
+    return 1;
+  }
 
   std::cerr << "[*] Reading CSR" << std::endl;
   sygraph::graph::Properties properties;
@@ -88,12 +100,14 @@ int main(int argc, char** argv) {
   size_t size = G.getVertexCount();
 
   sygraph::algorithms::SSSP sssp{G};
-  sssp.setDelta(delta);
+  if (delta_stepping) { sssp.setDelta(delta); }
   if (opts.random_source) { opts.source = getRandomSource(size); }
   type_t sssp_source = static_cast<type_t>(opts.source);
   sssp.init(sssp_source);
 
-  std::cout << "[*] Running SSSP on source " << opts.source << std::endl;
+  std::cout << "[*] Running SSSP (" << algorithm;
+  if (delta_stepping) { std::cout << ", delta " << delta; }
+  std::cout << ") on source " << opts.source << std::endl;
   HostTimer timer;
   timer.start(q);
   sssp.run<true>();

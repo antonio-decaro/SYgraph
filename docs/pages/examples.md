@@ -634,7 +634,7 @@ graphs from files, and are the quickest way to benchmark SYgraph on your own dat
 | Executable | Algorithm | Extra options |
 |------------|-----------|---------------|
 | `bfs` | Breadth-first search | `--advance push\|pull\|hybrid`, `--alpha`, `--beta` |
-| `sssp` | Single-source shortest paths | `--delta` (delta-stepping bucket width; 0, the default, runs Bellman-Ford) |
+| `sssp` | Single-source shortest paths | `--algorithm bellman-ford\|delta-stepping` (default `bellman-ford`), `--delta` (bucket width of delta-stepping, default 32) |
 | `cc` | Connected components | |
 | `bc` | Betweenness centrality (one source) | |
 | `tc` | Triangle counting | |
