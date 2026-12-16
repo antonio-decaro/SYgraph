@@ -167,7 +167,7 @@ int main() {
   dprops.weighted = true;
   auto D = graph::build::fromCSR<memory::space::shared>(q, widen(dcsr), dprops);
   for (uint source : {0u, 123u}) {
-    algorithms::SSSP sssp(D);
+    algorithms::SSSP_BellmanFord sssp(D);
     sssp.init(source);
     sssp.run();
     expectEqual(sssp.getDistances(), ref::dijkstra(dcsr, source));

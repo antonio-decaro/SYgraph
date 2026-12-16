@@ -9,6 +9,7 @@
 #include <chrono>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <queue>
 #include <random>
 #include <string>
@@ -99,18 +100,23 @@ int main(int argc, char** argv) {
   printGraphInfo(G);
   size_t size = G.getVertexCount();
 
-  sygraph::algorithms::SSSP sssp{G};
-  if (delta_stepping) { sssp.setDelta(delta); }
+  using graph_t = decltype(G);
+  std::unique_ptr<sygraph::algorithms::SSSP<graph_t>> sssp;
+  if (delta_stepping) {
+    sssp = std::make_unique<sygraph::algorithms::SSSP_DeltaStepping<graph_t>>(G, delta);
+  } else {
+    sssp = std::make_unique<sygraph::algorithms::SSSP_BellmanFord<graph_t>>(G);
+  }
   if (opts.random_source) { opts.source = getRandomSource(size); }
   type_t sssp_source = static_cast<type_t>(opts.source);
-  sssp.init(sssp_source);
+  sssp->init(sssp_source);
 
   std::cout << "[*] Running SSSP (" << algorithm;
   if (delta_stepping) { std::cout << ", delta " << delta; }
   std::cout << ") on source " << opts.source << std::endl;
   HostTimer timer;
   timer.start(q);
-  sssp.run<true>();
+  sssp->run();
   timer.stop(q);
 
   std::cerr << "[!] Done" << std::endl;
@@ -118,7 +124,7 @@ int main(int argc, char** argv) {
   if (opts.validate) {
     std::cout << "Validation: [";
     auto validation_start = std::chrono::high_resolution_clock::now();
-    if (!validate(G, sssp, opts.source)) {
+    if (!validate(G, *sssp, opts.source)) {
       std::cout << failString();
     } else {
       std::cout << successString();
@@ -133,7 +139,7 @@ int main(int argc, char** argv) {
     std::cout << std::left;
     std::cout << std::setw(10) << "Vertex" << std::setw(10) << "Distance" << std::endl;
     for (size_t i = 0; i < G.getVertexCount(); i++) {
-      auto distance = sssp.getDistance(i);
+      auto distance = sssp->getDistance(i);
       if (distance != size + 1) { std::cout << std::setw(10) << i << std::setw(10) << distance << std::endl; }
     }
   }

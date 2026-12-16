@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
   }
 
   // 4. Single-source shortest paths over the edge weights.
-  sygraph::algorithms::SSSP sssp{G};
+  sygraph::algorithms::SSSP_BellmanFord sssp{G};
   sssp.init(source);
   sssp.run();
   auto distances = sssp.getDistances();

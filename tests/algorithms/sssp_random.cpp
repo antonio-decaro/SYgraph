@@ -1,10 +1,11 @@
 #include "test_utils.hpp"
 
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
-// Bellman-Ford (delta 0) and delta-stepping with buckets narrower than, close to and wider than the edge weights.
+// Bellman-Ford (delta 0 here) and delta-stepping with buckets narrower than, close to and wider than the edge weights.
 template<typename GraphT>
 void runAll(sycl::queue& q,
             GraphT& graph,
@@ -14,11 +15,15 @@ void runAll(sycl::queue& q,
   for (uint source : sources) {
     const auto expected = sygraph::tests::ref::dijkstra(csr, source);
     for (uint delta : deltas) {
-      sygraph::algorithms::SSSP sssp(graph);
-      sssp.setDelta(delta);
-      sssp.init(source);
-      sssp.run();
-      assert(sssp.getDistances() == expected);
+      std::unique_ptr<sygraph::algorithms::SSSP<GraphT>> sssp;
+      if (delta == 0) {
+        sssp = std::make_unique<sygraph::algorithms::SSSP_BellmanFord<GraphT>>(graph);
+      } else {
+        sssp = std::make_unique<sygraph::algorithms::SSSP_DeltaStepping<GraphT>>(graph, delta);
+      }
+      sssp->init(source);
+      sssp->run();
+      assert(sssp->getDistances() == expected);
     }
   }
 }
@@ -54,27 +59,39 @@ int main() {
   auto float_graph = sygraph::graph::build::fromCSR<sygraph::memory::space::shared>(q, float_csr, directed_props);
   const auto expected = sygraph::tests::ref::dijkstra(small, 0);
   for (float delta : {0.0f, 0.5f, 7.5f, 1000.0f}) {
-    sygraph::algorithms::SSSP sssp(float_graph);
-    sssp.setDelta(delta);
-    assert(sssp.getDelta() == delta);
-    sssp.init(0);
-    sssp.run();
-    const auto distances = sssp.getDistances();
+    using float_graph_t = decltype(float_graph);
+    std::unique_ptr<sygraph::algorithms::SSSP<float_graph_t>> sssp;
+    if (delta == 0.0f) {
+      sssp = std::make_unique<sygraph::algorithms::SSSP_BellmanFord<float_graph_t>>(float_graph);
+    } else {
+      sssp = std::make_unique<sygraph::algorithms::SSSP_DeltaStepping<float_graph_t>>(float_graph, delta);
+    }
+    sssp->init(0);
+    sssp->run();
+    const auto distances = sssp->getDistances();
     for (size_t v = 0; v < distances.size(); ++v) {
       if (expected[v] == std::numeric_limits<uint>::max()) {
-        assert(distances[v] == decltype(sssp)::unreachable());
+        assert(distances[v] == sygraph::algorithms::SSSP<float_graph_t>::unreachable());
       } else {
         assert(distances[v] == static_cast<float>(expected[v]));
       }
     }
   }
 
-  // setDelta() rejects a negative width.
-  sygraph::algorithms::SSSP rejecting(float_graph);
-  bool thrown = false;
-  try {
-    rejecting.setDelta(-1.0f);
-  } catch (const std::invalid_argument&) { thrown = true; }
-  assert(thrown);
-  assert(rejecting.getDelta() == 0.0f);
+  // Delta-stepping rejects a bucket width that is not greater than 0; setDelta() changes it for the next run.
+  for (float delta : {0.0f, -1.0f}) {
+    bool thrown = false;
+    try {
+      sygraph::algorithms::SSSP_DeltaStepping rejecting(float_graph, delta);
+    } catch (const std::invalid_argument&) { thrown = true; }
+    assert(thrown);
+  }
+  sygraph::algorithms::SSSP_DeltaStepping changing(float_graph, 1.0f);
+  changing.setDelta(4.0f);
+  assert(changing.getDelta() == 4.0f);
+  changing.init(0);
+  changing.run();
+  for (size_t v = 0; v < expected.size(); ++v) {
+    if (expected[v] != std::numeric_limits<uint>::max()) { assert(changing.getDistance(v) == static_cast<float>(expected[v])); }
+  }
 }
