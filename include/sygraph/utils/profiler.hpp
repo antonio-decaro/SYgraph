@@ -4,14 +4,23 @@
  */
 #pragma once
 
-#ifdef ENABLE_PROFILING
+#include <string>
+#include <string_view>
 
 #include <sycl/sycl.hpp>
 #include <sygraph/sycl/event.hpp>
+
+#ifdef ENABLE_PROFILING
+#include <iostream>
 #include <unordered_map>
 #include <vector>
+#endif
 
 namespace sygraph {
+
+#ifdef ENABLE_PROFILING
+/// @brief Whether the profiler is compiled in (`ENABLE_PROFILING`).
+inline constexpr bool profiling_enabled = true;
 
 namespace detail {
 
@@ -30,9 +39,10 @@ inline size_t& numVisitedEdges() {
 /**
  * @brief Collects the kernel events of a run and reports their execution times.
  *
- * Available only when `ENABLE_PROFILING` is defined (CMake option `SYGRAPH_ENABLE_PROFILING=ON`). Operators and
+ * Active only when `ENABLE_PROFILING` is defined (CMake option `SYGRAPH_ENABLE_PROFILING=ON`). Operators and
  * algorithms then record their kernels automatically. The events' queue must be created with
- * `sycl::property::queue::enable_profiling()`.
+ * `sycl::property::queue::enable_profiling()`. Otherwise every member does nothing, so calls need no `#ifdef`; guard
+ * only work done just to build an argument with `if constexpr (sygraph::profiling_enabled)`.
  *
  * @note Call clear() before the program exits: the recorded events must be released while the SYCL runtime is alive.
  */
@@ -43,12 +53,13 @@ public:
    * @param event The event to record.
    * @param tag The group the event belongs to; "default" if empty.
    */
-  static void addEvent(sygraph::Event event, std::string tag = "") {
-    if (tag.empty()) { tag = "default"; }
-    auto& events = detail::events();
-    if (events.find(tag) == events.end()) { events[tag] = std::vector<sygraph::Event>(); }
-    events[tag].push_back(event);
+  static void addEvent(sygraph::Event event, std::string_view tag = "") {
+    std::string key{tag.empty() ? std::string_view{"default"} : tag};
+    detail::events()[key].push_back(event);
   }
+
+  /// @brief Records an event under the tag `prefix` followed by `index`, e.g. one tag per frontier level.
+  static void addEvent(sygraph::Event event, std::string_view prefix, size_t index) { addEvent(event, std::string(prefix) + std::to_string(index)); }
 
   /// @brief Adds to the number of edges visited, used to compute the throughput in MTEPS.
   static void addVisitedEdges(size_t visited_edges) { detail::numVisitedEdges() += visited_edges; }
@@ -88,6 +99,20 @@ public:
   }
 };
 
-} // namespace sygraph
+#else
+inline constexpr bool profiling_enabled = false;
 
+/// @brief Disabled profiler: every call does nothing.
+class Profiler {
+public:
+  template<typename EventT>
+  static void addEvent(const EventT&, std::string_view = "") {}
+  template<typename EventT>
+  static void addEvent(const EventT&, std::string_view, size_t) {}
+  static void addVisitedEdges(size_t) {}
+  static void clear() {}
+  static void print(bool = false) {}
+};
 #endif
+
+} // namespace sygraph

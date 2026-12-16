@@ -4,12 +4,29 @@
  */
 #pragma once
 
+#include <concepts>
+
 #include <sygraph/frontier/frontier_settings.hpp>
 #include <sygraph/frontier/impls/bitmap_frontier.hpp>
 #include <sygraph/frontier/impls/mlb_frontier.hpp>
+#include <sygraph/frontier/impls/sparse_frontier.hpp>
 
 namespace sygraph {
 namespace frontier {
+
+/**
+ * @brief What every frontier's device view provides, whatever its implementation: `insert(v)` (returns whether `v`
+ *        was added, or true where the implementation does not tell) and `check(v)`.
+ *
+ * Operators that only add or test elements rely on this alone, so their input and output frontiers may be of different
+ * types.
+ */
+template<typename DeviceFrontierT>
+concept ElementFrontierDevice = requires(const DeviceFrontierT& f) {
+  { f.insert(0) } -> std::convertible_to<bool>;
+  { f.check(0) } -> std::convertible_to<bool>;
+};
+
 namespace detail {
 template<typename T, frontier_type Type>
 class frontier_impl_t;
@@ -30,6 +47,11 @@ template<typename T>
 class frontier_impl_t<T, frontier_type::mlb> : public FrontierMLB<T> {
   using FrontierMLB<T>::FrontierMLB;
 };
+
+template<typename T>
+class frontier_impl_t<T, frontier_type::sparse> : public FrontierSparse<T> {
+  using FrontierSparse<T>::FrontierSparse;
+};
 } // namespace detail
 
 /**
@@ -43,7 +65,8 @@ class frontier_impl_t<T, frontier_type::mlb> : public FrontierMLB<T> {
  * - `insert(v)`, `remove(v)`, `check(v)`: add, remove or test one element;
  * - `empty()`, `size()`: whether the frontier is empty, and its number of active elements;
  * - `clear()`: removes every element;
- * - `merge(other)`, `intersect(other)`: in-place union and intersection with another frontier;
+ * - `merge(other)`, `intersect(other)`, `subtract(other)`: in-place union, intersection and difference with a frontier
+ *   of the same type, without waiting (they return an event); for any two types, see set_operations.hpp;
  * - `saveState()`, `loadState(state)` (`mlb` only): snapshot of the bitmap to host memory, and restore;
  * - `getDeviceFrontier()`: the device view, whose `insert`, `remove`, `check` and `set` can be called from kernels.
  *
@@ -58,7 +81,8 @@ class frontier_impl_t<T, frontier_type::mlb> : public FrontierMLB<T> {
  * @endcode
  *
  * @tparam T The type of the elements (`vertex_t` for vertex frontiers).
- * @tparam Type The frontier implementation: `mlb` (multi-level bitmap, recommended) or `bitmap` (deprecated).
+ * @tparam Type The frontier implementation: `mlb` (multi-level bitmap, recommended), `sparse` (element list, for
+ *              high-diameter graphs, see FrontierSparse) or `bitmap` (deprecated).
  */
 template<typename T, frontier_type Type = frontier_type::mlb>
 class Frontier : public detail::frontier_impl_t<T, Type> {
@@ -114,6 +138,8 @@ void swap(Frontier<T, FT>& a, Frontier<T, FT>& b) {
     detail::FrontierBitmap<T>::swap(a, b);
   } else if constexpr (FT == frontier_type::mlb) {
     detail::FrontierMLB<T>::swap(a, b);
+  } else if constexpr (FT == frontier_type::sparse) {
+    detail::FrontierSparse<T>::swap(a, b);
   }
 }
 

@@ -11,11 +11,10 @@
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/sync/atomics.hpp>
+#include <sygraph/utils/counters.hpp>
 
-#ifdef ENABLE_PROFILING
-#include <sygraph/utils/profiler.hpp>
-#endif
 #include <memory>
+#include <sygraph/utils/profiler.hpp>
 
 namespace sygraph {
 namespace algorithms {
@@ -169,11 +168,10 @@ public:
             sygraph::sync::atomicFetchAdd(sigmas + dst, sigmas[src]);
             return old_label == invalid;
           });
+      sygraph::Counters::label("forward", _depth);
       e.wait_and_throw();
 
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "BC::Forward");
-#endif
       _depth++;
       _search_depth++;
 
@@ -202,10 +200,9 @@ public:
 
             return false;
           });
+      sygraph::Counters::label("backward", _depth);
       e.wait_and_throw();
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "BC::Backward");
-#endif
       _depth--;
       _search_depth++;
       if (isBackwardConverged()) { break; }

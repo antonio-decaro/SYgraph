@@ -6,16 +6,7 @@ SYgraph follows the *frontier-centric* model of GPU graph analytics: an algorith
 **operators** to a **frontier**, the set of vertices that are active in the current iteration. This page introduces the
 building blocks and how they fit together.
 
-```
-          host                                  device
-  ┌──────────────────────┐   build::fromCSR   ┌─────────────────────────────┐
-  │ file ─▶ COO ─▶ CSR   │ ─────────────────▶ │ Graph (CSR + inverse CSR)   │
-  └──────────────────────┘                    │                             │
-                                              │  in frontier ──operator──▶  │
-                                              │       ▲        out frontier │
-                                              │       └────── swap ─────────┘
-                                              └─────────────────────────────┘
-```
+\htmlinclude core-concepts.svg
 
 ## Namespaces
 
@@ -52,12 +43,6 @@ The template parameters come in two orders:
 
 You normally only write the first order: graph::build::fromCSR() deduces the graph types from the CSR.
 Both formats expose the types they were built with as `value_t`, `index_t` and `offset_t`.
-
-@warning Use the **same 32-bit unsigned type** for `IndexT` and `OffsetT`, e.g.
-`formats::CSR<float, unsigned int, unsigned int>`. The device kernels address vertices and edges with 32-bit
-integers, and building a device graph from a CSR whose index and offset types differ fails with a `static_assert`.
-The defaults `types::index_t` and `types::offset_t` differ (`unsigned int` and `size_t`), so always spell out both
-types.
 
 ## Graphs
 
@@ -110,7 +95,9 @@ The graph object:
 - is **move-only**: keep it as `auto G = ...` and pass it by reference;
 - must not outlive its `sycl::queue`, and releases its device memory in its destructor;
 - answers host-side queries: `getVertexCount()`, `getEdgeCount()`, `getDegree(v)`, `getFirstEdge(v)`,
+  `getSourceVertex(e)`, `getDestinationVertex(e)`, `getEdgeWeight(e)`, `getIntersectionCount(u, v, f)`,
   `getRowOffsets()`, `getColumnIndices()`, `getValues()`, `getProperties()`, `getQueue()`;
+- also provides `getDeviceGraph()` and `getInverseDeviceGraph()` (the transposed graph; the same as the former for undirected graphs);
 - exposes its types as `vertex_t`, `edge_t` and `weight_t`, e.g. `decltype(G)::edge_t`.
 
 ### The device view

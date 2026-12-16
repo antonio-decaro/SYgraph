@@ -23,9 +23,10 @@ template<sygraph::frontier::frontier_view IFW,
          sygraph::operators::direction Direction,
          typename InFrontierDevT,
          typename OutFrontierDevT,
+         typename VertexT,
          bool Candidates = false>
-struct BucketingContext : AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT, Candidates> {
-  using Base = AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT, Candidates>;
+struct BucketingContext : AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT, VertexT, Candidates> {
+  using Base = AdvanceContextBase<IFW, OFW, Direction, InFrontierDevT, OutFrontierDevT, VertexT, Candidates>;
   using Base::Base;
 
   SYCL_EXTERNAL inline AdvanceContextState init(sycl::nd_item<1>& item) const {
@@ -73,6 +74,9 @@ template<sygraph::frontier::frontier_view InFW,
          typename LambdaT>
 // Work-distribution kernel that maps bitmap entries to the most suitable execution granularity.
 struct BitmapKernel {
+  using vertex_t = typename GraphDevT::vertex_t;
+  using edge_t = typename GraphDevT::edge_t;
+
   // Entry point invoked by the SYCL runtime for each work-item.
   void operator()(sycl::nd_item<1> item) const {
     const size_t lid = item.get_local_linear_id();
@@ -89,7 +93,7 @@ struct BitmapKernel {
     sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> wg_tail{workgroup_reduce_tail[0]};
 
     while (context.needToProcess(state)) {
-      const auto assigned_vertex = context.getAssignedElement(state);
+      const auto assigned_vertex = static_cast<vertex_t>(context.getAssignedElement(state));
 
       // Reset local reductions so the group can classify work for this iteration.
       if (sgroup.leader()) { subgroup_reduce_tail[sgroup_id] = 0; }
@@ -100,6 +104,7 @@ struct BitmapKernel {
 
       const uint32_t offset = sgroup_id * sgroup_size;
       if (context.check(state, assigned_vertex)) {
+        counters.add(item, counter::vertices);
         const uint32_t n_edges = graph_dev.getDegree(assigned_vertex);
         if (n_edges >= wgroup_size * wgroup_size) { // dispatch to the whole workgroup
           const uint32_t loc = wg_tail.fetch_add(1U);
@@ -169,9 +174,10 @@ struct BitmapKernel {
           const auto edge = n.getIndex();
           const auto weight = graph_dev.getEdgeWeight(edge);
           const auto neighbor = *n;
+          counters.add(item, counter::edges);
           if (!context.isValidNeighbor(state, neighbor)) { continue; }
           if (!functor(vertex, neighbor, edge, weight)) { continue; }
-          context.insert(state, vertex, neighbor);
+          context.insert(state, vertex, neighbor, counters);
           if (shouldShortCircuitLane()) { break; }
         }
       }
@@ -192,19 +198,21 @@ struct BitmapKernel {
   const sycl::local_accessor<uint32_t, 1> workgroup_reduce_tail;
   const sycl::local_accessor<uint32_t, 1> workgroup_ids;
   const sycl::local_accessor<uint32_t, 1> workgroup_claimed;
+  const CounterDevice counters; ///< Work counters; a no-op unless SYGRAPH_ENABLE_COUNTERS is defined.
   const LambdaT functor;
 
   template<typename WeightT, typename FlagAccessorT>
   SYCL_EXTERNAL inline bool processEdge(const AdvanceContextState& state,
-                                        const uint32_t vertex,
-                                        const uint32_t neighbor,
-                                        const uint32_t edge,
+                                        const vertex_t vertex,
+                                        const vertex_t neighbor,
+                                        const edge_t edge,
                                         const WeightT& weight,
                                         const FlagAccessorT& flags,
                                         const uint32_t flag_index) const {
+    counters.add(state.item, counter::edges);
     if (!context.isValidNeighbor(state, neighbor)) { return false; }
     if (!functor(vertex, neighbor, edge, weight)) { return false; }
-    context.insert(state, vertex, neighbor);
+    context.insert(state, vertex, neighbor, counters);
     if constexpr (sygraph::operators::is_short_circuit<Direction>()) {
       sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group> claimed(flags[flag_index]);
       claimed.store(1);
@@ -255,7 +263,9 @@ sygraph::Event launchBitmapKernel(
   const sycl::event& dependency = launch.launch_config.dependency;
 
   using element_t = advance_element_t<InFW, GraphT>;
-  using context_t = BucketingContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier), Candidates>;
+  using vertex_t = typename decltype(launch.graph_dev)::vertex_t;
+  using context_t
+      = BucketingContext<InFW, OutFW, Direction, decltype(launch.in_dev_frontier), decltype(launch.out_dev_frontier), vertex_t, Candidates>;
   const context_t context = [&] {
     if constexpr (Candidates) {
       return context_t{launch.num_nodes, launch.in_dev_frontier, launch.out_dev_frontier, sources->getDeviceFrontier()};
@@ -265,6 +275,8 @@ sygraph::Event launchBitmapKernel(
   }();
   const uint32_t max_num_subgroups = sygraph::detail::device::getMaxNumSubgroups(launch.q);
   using bitmap_kernel_t = BitmapKernel<InFW, OutFW, Direction, element_t, decltype(context), decltype(launch.graph_dev), LambdaT>;
+
+  const CounterDevice counters = sygraph::Counters::begin(launch.q, global_range[0], local_range[0], "advance::bucketing");
 
   auto e = launch.q.submit([&](sycl::handler& cgh) {
     cgh.depends_on(dependency);
@@ -295,6 +307,7 @@ sygraph::Event launchBitmapKernel(
                                      workgroup_reduce_tail,
                                      workgroup_ids,
                                      workgroup_claimed,
+                                     counters,
                                      std::forward<LambdaT>(functor)});
   });
   return {e};

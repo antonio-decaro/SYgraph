@@ -65,6 +65,11 @@ int main() {
   auto components_graph = sygraph::tests::buildGraph(q, components);
   runAll(q, components_graph, components, {0, 1});
 
+  // Road-like grid: thousands of small levels, where the push search uses sparse frontiers.
+  const auto grid = sygraph::tests::gen::gridGraph(200, 50);
+  auto grid_graph = sygraph::tests::buildGraph(q, grid);
+  runAll(q, grid_graph, grid, {0, 200 * 25 + 100});
+
   auto device_graph = sygraph::tests::buildGraph<sygraph::memory::space::device>(q, directed, {.directed = true});
   runAll(q, device_graph, directed, {n / 2});
 }

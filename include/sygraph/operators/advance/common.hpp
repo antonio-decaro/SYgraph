@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include <algorithm>
+#include <concepts>
 #include <stdexcept>
 #include <type_traits>
 
@@ -12,8 +14,11 @@
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/config.hpp>
+#include <sygraph/utils/config.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/device.hpp>
 #include <sygraph/utils/kernel.hpp>
+#include <sygraph/utils/profiler.hpp>
 #include <sygraph/utils/types.hpp>
 
 namespace sygraph {
@@ -56,8 +61,11 @@ template<sygraph::frontier::frontier_view IFW,
          sygraph::operators::direction Direction,
          typename InFrontierDevT,
          typename OutFrontierDevT,
+         typename VertexT,
          bool Candidates = false>
 struct AdvanceContextBase {
+  using vertex_t = VertexT; ///< The graph's vertex type.
+
   size_t limit;
   InFrontierDevT in_dev_frontier;
   OutFrontierDevT out_dev_frontier;
@@ -75,7 +83,7 @@ struct AdvanceContextBase {
 
   SYCL_EXTERNAL inline void completeIteration(AdvanceContextState& state) const { state.group_offset += state.item.get_group_range(0); }
 
-  SYCL_EXTERNAL inline bool check(const AdvanceContextState&, const uint32_t& vertex) const {
+  SYCL_EXTERNAL inline bool check(const AdvanceContextState&, const vertex_t& vertex) const {
     if constexpr (IFW == sygraph::frontier::frontier_view::vertex) {
       if constexpr (Candidates) { return vertex < limit && in_dev_frontier.check(vertex); }
       return vertex < limit && ((Direction == sygraph::operators::direction::push) == in_dev_frontier.check(vertex));
@@ -86,7 +94,7 @@ struct AdvanceContextBase {
     }
   }
 
-  SYCL_EXTERNAL inline bool isValidNeighbor(const AdvanceContextState&, const uint32_t& neighbor) const {
+  SYCL_EXTERNAL inline bool isValidNeighbor(const AdvanceContextState&, const vertex_t& neighbor) const {
     if constexpr (sygraph::operators::is_pull<Direction>()) {
       if constexpr (IFW == sygraph::frontier::frontier_view::graph) {
         return true;  // graph-view pull: all vertices are valid sources (no frontier filtering)
@@ -98,13 +106,12 @@ struct AdvanceContextBase {
     }
   }
 
-  SYCL_EXTERNAL inline void insert(const AdvanceContextState&, const uint32_t& vertex, const uint32_t& neighbor) const {
+  SYCL_EXTERNAL inline void
+  insert(const AdvanceContextState& state, const vertex_t& vertex, const vertex_t& neighbor, const CounterDevice& counters) const {
     if constexpr (OFW == sygraph::frontier::frontier_view::vertex) {
-      if constexpr (!sygraph::operators::is_pull<Direction>()) {
-        out_dev_frontier.insert(neighbor);
-      } else {
-        out_dev_frontier.insert(vertex);
-      }
+      const vertex_t target = sygraph::operators::is_pull<Direction>() ? vertex : neighbor;
+      counters.addInsert(state.item, out_dev_frontier, target);
+      out_dev_frontier.insert(target);
     }
   }
 };
@@ -120,6 +127,40 @@ struct AdvanceLaunchSetup {
   sygraph::detail::kernel::LaunchConfig launch_config;
 };
 
+/// @brief Whether `FrontierT` keeps a list of its elements (the sparse frontier), which push advances read directly.
+template<typename FrontierT>
+concept VertexListFrontier = requires(const FrontierT& f) { f.getDeviceFrontier().getVertexList(); };
+
+/**
+ * @brief Launch configuration of an advance that reads the input frontier's vertex list.
+ *
+ * One work-item per listed vertex. With `infer_from_device`, the grid covers the device once and the work-groups loop
+ * over the list, whose length they read on the device, so no host synchronisation is needed.
+ */
+template<typename InFrontierT>
+inline sygraph::detail::kernel::LaunchConfig buildVertexListLaunchConfig(const InFrontierT& in, int expected_size, sycl::queue& q) {
+  sygraph::detail::kernel::LaunchConfig config{};
+  config.local = {sygraph::config::getWorkGroupSize(q)};
+
+  size_t requested_global = 0;
+  if (expected_size > 0) {
+    requested_global = static_cast<size_t>(expected_size);
+  } else if (expected_size == frontier::size::infer_from_device) {
+    requested_global = config.local[0] * sygraph::detail::device::getNumComputeUnits(q);
+  } else if (expected_size == frontier::size::fetch_from_memory || expected_size == frontier::size::reuse_active_list) {
+    const auto& list = in.getDeviceFrontier().getVertexList();
+    uint32_t listed = 0;
+    auto copy_e = q.copy(list.getCount(), &listed, 1);
+    copy_e.wait();
+    sygraph::Profiler::addEvent(copy_e, "frontier_size_fetch");
+    requested_global = std::min(listed, list.getCapacity());
+  } else {
+    throw std::runtime_error("Invalid expected_size value");
+  }
+  config.global = {sygraph::detail::kernel::ensureLocalMultiple(requested_global, config.local[0])};
+  return config;
+}
+
 template<sygraph::frontier::frontier_view InFW, typename InFrontierT>
 inline sygraph::detail::kernel::LaunchConfig
 buildAdvanceLaunchConfig(size_t num_elements, const InFrontierT& in, bool pull_advance, int expected_size, size_t coarsening_factor, sycl::queue& q) {
@@ -130,7 +171,11 @@ buildAdvanceLaunchConfig(size_t num_elements, const InFrontierT& in, bool pull_a
     config.local = {bitmap_range * coarsening_factor};
     uint32_t active_size = 0;
     if constexpr (requires { in.computeActiveFrontier(pull_advance); }) {
-      config.dependency = in.computeActiveFrontier(pull_advance);
+      if (expected_size == frontier::size::reuse_active_list) {
+        if (pull_advance) { throw std::runtime_error("frontier::size::reuse_active_list applies to the push advance only"); }
+      } else {
+        config.dependency = in.computeActiveFrontier(pull_advance);
+      }
     } else {
       active_size = static_cast<uint32_t>(in.computeActiveFrontier());
     }
@@ -142,14 +187,12 @@ buildAdvanceLaunchConfig(size_t num_elements, const InFrontierT& in, bool pull_a
       // `coarsening_factor` is already encoded in the work-group width:
       // each work-group covers `coarsening_factor` bitmap-offset integers.
       requested_global = config.local[0] * sygraph::detail::device::getNumComputeUnits(q);
-    } else if (expected_size == frontier::size::fetch_from_memory) {
+    } else if (expected_size == frontier::size::fetch_from_memory || expected_size == frontier::size::reuse_active_list) {
       if constexpr (requires { in.computeActiveFrontier(pull_advance); }) {
         config.dependency.wait_and_throw();
         auto copy_e = q.copy(in_dev_frontier.getOffsetsSize(), &active_size, 1);
         copy_e.wait();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(copy_e, "frontier_size_fetch");
-#endif
       }
       requested_global = static_cast<size_t>(active_size) * bitmap_range;
     } else {
@@ -158,7 +201,7 @@ buildAdvanceLaunchConfig(size_t num_elements, const InFrontierT& in, bool pull_a
 
     config.global = {sygraph::detail::kernel::ensureLocalMultiple(requested_global, config.local[0])};
   } else if constexpr (InFW == sygraph::frontier::frontier_view::graph) {
-    config.local = {types::detail::COMPUTE_UNIT_SIZE};
+    config.local = {sygraph::config::getWorkGroupSize(q)};
     const size_t requested_global = num_elements;
     config.global = {sygraph::detail::kernel::ensureLocalMultiple(requested_global, config.local[0])};
   } else {
@@ -202,9 +245,17 @@ inline auto prepareAdvanceLaunch(GraphT& graph, const InFrontierT& in, const Out
   if constexpr (pull) { graph_dev = graph.getInverseDeviceGraph(); }
 
   const size_t num_elements = pull ? destinationCount(graph) : graph.getVertexCount();
-  const size_t coarsening_factor = types::detail::COMPUTE_UNIT_SIZE / sygraph::detail::device::getSubgroupSize(q);
+  const size_t coarsening_factor = sygraph::config::getWorkGroupSize(q) / sygraph::detail::device::getSubgroupSize(q);
+  // A candidates pull visits `in` as it is; a plain pull visits its complement.
   const bool invert_frontier = pull && !Candidates;
-  auto launch_config = buildAdvanceLaunchConfig<InFW>(num_elements, in, invert_frontier, expected_size, coarsening_factor, q);
+  // An advance over a sparse frontier reads its element list: one work-item per element.
+  auto launch_config = [&]() {
+    if constexpr (InFW == sygraph::frontier::frontier_view::vertex && VertexListFrontier<InFrontierT>) {
+      return buildVertexListLaunchConfig(in, expected_size, q);
+    } else {
+      return buildAdvanceLaunchConfig<InFW>(num_elements, in, invert_frontier, expected_size, coarsening_factor, q);
+    }
+  }();
 
   return AdvanceLaunchSetup<decltype(graph_dev), decltype(in_dev_frontier), decltype(out_dev_frontier)>{
       q, num_elements, in_dev_frontier, out_dev_frontier, graph_dev, coarsening_factor, launch_config};

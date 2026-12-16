@@ -76,22 +76,22 @@ void testSize(sycl::queue& q, size_t n) {
 
   // merge into an empty frontier.
   frontier_t merged{q, n};
-  merged.merge(f);
+  merged.merge(f).waitAndThrow();
   expectContents(q, merged, pattern_bits);
   expectActiveFrontier(q, merged, pattern_bits);
 
   // merge of two non-empty frontiers.
   frontier_t thirds{q, n};
   insertWhere(q, thirds, multiple_of_3);
-  merged.merge(thirds);
+  merged.merge(thirds).waitAndThrow();
   const auto union_bits = bitsWhere(n, [=](size_t i) { return pattern(i) || multiple_of_3(i); });
   expectContents(q, merged, union_bits);
   expectActiveFrontier(q, merged, union_bits);
 
   // intersect: the overlap of the pattern and the multiples of 3.
   frontier_t intersected{q, n};
-  intersected.merge(f);
-  intersected.intersect(thirds);
+  intersected.merge(f).waitAndThrow();
+  intersected.intersect(thirds).waitAndThrow();
   const auto intersection_bits = bitsWhere(n, [=](size_t i) { return pattern(i) && multiple_of_3(i); });
   expectContents(q, intersected, intersection_bits);
   // Words that became empty may still be reported by the non-inverted active frontier, but every word with an element
@@ -105,7 +105,7 @@ void testSize(sycl::queue& q, size_t n) {
   insertWhere(q, odd, [](size_t i) { return i % 2 == 1; });
   frontier_t even{q, n};
   insertWhere(q, even, [](size_t i) { return i % 2 == 0; });
-  even.intersect(odd);
+  even.intersect(odd).waitAndThrow();
   expectContents(q, even, empty_bits);
 
   // swap exchanges the contents.

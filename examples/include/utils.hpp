@@ -6,10 +6,12 @@
 
 #include <CLI/CLI.hpp>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <random>
+#include <sstream>
 #include <string>
 #include <unistd.h>
 
@@ -26,18 +28,57 @@ constexpr sygraph::memory::space graph_location = sygraph::memory::space::shared
 #error "Invalid GRAPH_LOCATION value. Must be 0 (host), 1 (device), or 2 (shared)."
 #endif
 
-struct GraphOptions {
+/// @brief Creates the GPU queue used by the examples.
+///
+/// The queue is in-order: SYgraph skips the per-command waits it needs on out-of-order queues, which matters on graphs
+/// with many small levels (road networks).
+inline sycl::queue makeQueue() {
+  if constexpr (sygraph::profiling_enabled) {
+    return sycl::queue{sycl::gpu_selector_v, {sycl::property::queue::in_order(), sycl::property::queue::enable_profiling()}};
+  } else {
+    return sycl::queue{sycl::gpu_selector_v, sycl::property::queue::in_order()};
+  }
+}
+
+/// @brief Run-time options shared by the graph and hypergraph examples: profiling output, counters, work-group size.
+struct RuntimeOptions {
+  bool profile_summary = false;
+  bool profile_detailed = false;
+  size_t work_group_size = 0; // 0 keeps the library default
+  std::string counters_path;  // where to write the work counters; empty: not written
+};
+
+struct GraphOptions : RuntimeOptions {
   bool print_output = false;
   bool validate = false;
   bool binary_format = false;
   bool matrix_market = false;
   bool undirected = false;
-  bool profile_summary = false;
-  bool profile_detailed = false;
   bool random_source = true;
   std::string path;
   size_t source = 0;
 };
+
+/// @brief Adds the run-time flags: -v and -V (profiling), -w (work-group size), --counters (when built with counters).
+inline void configureRuntimeCLI(CLI::App& app, RuntimeOptions& opts) {
+  auto* profile_summary_flag = app.add_flag("-v", opts.profile_summary, "Print grouped kernel timing summary");
+  auto* profile_detailed_flag = app.add_flag("-V", opts.profile_detailed, "Print detailed timing for each kernel invocation");
+  if ((profile_summary_flag != nullptr) && (profile_detailed_flag != nullptr)) {
+    profile_summary_flag->excludes(profile_detailed_flag);
+    profile_detailed_flag->excludes(profile_summary_flag);
+  }
+
+  app.add_option("-w,--wg-size", opts.work_group_size, "Work-group size of the kernels (default: 512)")->check(CLI::PositiveNumber);
+
+  if constexpr (sygraph::counters_enabled) {
+    app.add_option("--counters", opts.counters_path, "Write the per-launch work counters of the operators to this JSON file");
+  }
+}
+
+/// @brief Applies the run-time options to the library. Call it after parsing the command line.
+inline void applyRuntimeOptions(const RuntimeOptions& opts) {
+  if (opts.work_group_size > 0) { sygraph::config::setWorkGroupSize(opts.work_group_size); }
+}
 
 inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
   auto* binary_flag = app.add_flag("-b,--binary", opts.binary_format, "Treat input as binary CSR format");
@@ -48,18 +89,14 @@ inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
   }
 
   app.add_flag("-p,--print", opts.print_output, "Print algorithm output to stdout");
-  auto* profile_summary_flag = app.add_flag("-v", opts.profile_summary, "Print grouped kernel timing summary");
-  auto* profile_detailed_flag = app.add_flag("-V", opts.profile_detailed, "Print detailed timing for each kernel invocation");
-  if ((profile_summary_flag != nullptr) && (profile_detailed_flag != nullptr)) {
-    profile_summary_flag->excludes(profile_detailed_flag);
-    profile_detailed_flag->excludes(profile_summary_flag);
-  }
 
   app.add_flag("-c,--validate", opts.validate, "Validate algorithm output against CPU implementation");
   app.add_flag("-u,--undirected", opts.undirected, "Treat input COO as an undirected graph");
 
   CLI::Option* source_opt = app.add_option("-s,--source", opts.source, "Specify the source vertex");
   source_opt->check(CLI::NonNegativeNumber);
+
+  configureRuntimeCLI(app, opts);
 
   app.add_option("graph", opts.path, "Path to the graph file")->required();
 
@@ -68,6 +105,7 @@ inline CLI::Option* configureBaseCLI(CLI::App& app, GraphOptions& opts) {
 
 inline void finalizeGraphOptions(GraphOptions& opts, CLI::Option* source_opt) {
   opts.random_source = (source_opt == nullptr) || source_opt->count() <= 0;
+  applyRuntimeOptions(opts);
 }
 
 template<typename ValueT, typename IndexT, typename OffsetT>
@@ -171,6 +209,36 @@ inline size_t getRandomSource(size_t size) {
   return dis(gen);
 }
 
+/// @brief Wall-clock timer around an algorithm run.
+///
+/// start() and stop() wait for the queue, so the time covers all the device work submitted in between. print() writes
+/// "Total Host Time: <ms> ms" with microsecond resolution; the scripts in benchmark/ parse this line.
+class HostTimer {
+public:
+  void start(sycl::queue& q) {
+    q.wait_and_throw();
+    begin_ = clock::now();
+  }
+
+  void stop(sycl::queue& q) {
+    q.wait_and_throw();
+    end_ = clock::now();
+  }
+
+  double milliseconds() const { return std::chrono::duration<double, std::milli>(end_ - begin_).count(); }
+
+  void print() const {
+    std::ostringstream ms;
+    ms << std::fixed << std::setprecision(3) << milliseconds();
+    std::cout << "Total Host Time: " << ms.str() << " ms" << std::endl;
+  }
+
+private:
+  using clock = std::chrono::steady_clock;
+  clock::time_point begin_;
+  clock::time_point end_;
+};
+
 template<typename GraphT>
 void printGraphInfo(const GraphT& g) {
   std::cerr << "-----------------------------------" << std::endl;
@@ -200,20 +268,19 @@ inline std::string failString() {
   return "\033[1;31mFailed\033[0m";
 }
 
-inline void printProfilingOutput(const GraphOptions& opts) {
-#ifdef ENABLE_PROFILING
+inline void printProfilingOutput(const RuntimeOptions& opts) {
   if (opts.profile_detailed) {
     sygraph::Profiler::print(true);
   } else if (opts.profile_summary) {
     sygraph::Profiler::print(false);
   }
-#else
-  (void)opts;
-#endif
+  if (!opts.counters_path.empty()) {
+    sygraph::Counters::writeJson(opts.counters_path);
+    std::cerr << "[*] Counters written to " << opts.counters_path << std::endl;
+  }
 }
 
 inline void clearProfilingOutput() {
-#ifdef ENABLE_PROFILING
   sygraph::Profiler::clear();
-#endif
+  sygraph::Counters::clear();
 }

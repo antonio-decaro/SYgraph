@@ -37,11 +37,10 @@
 #include <sygraph/operators/config.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/sync/atomics.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/memory.hpp>
 
-#ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
-#endif
 
 #include <chrono>
 #include <cmath>
@@ -195,9 +194,7 @@ struct PRInstance {
       });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "PR::OutDegree");
-#endif
 
     // Max out-degree for the topology-aware hybrid heuristic.
     {
@@ -347,9 +344,7 @@ public:
             });
       });
       e.wait();
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "PR::InitialDangling");
-#endif
     }
 
     // Probe: time push (iter 0) vs pull (iter 1), then commit to the faster for the
@@ -386,9 +381,7 @@ public:
         float base = (1.0f - damping + dsum[0]) / static_cast<float>(N);
         auto fill_e = queue.fill(new_rank, base, N);
         fill_e.wait();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(fill_e, "PR::Fill");
-#endif
       }
 
       // Edge contribution kernel (advance timed on the host for the probe).
@@ -400,11 +393,10 @@ public:
         };
         auto e = weighted ? push(detail::PRPushFunctor<true>{scaled_rank, new_rank})
                           : push(detail::PRPushFunctor<false>{scaled_rank, new_rank});
+        sygraph::Counters::label("push", iter);
         e.waitAndThrow();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::Push");
         sygraph::Profiler::addVisitedEdges(G.getEdgeCount());
-#endif
       } else {
         // Pull: advance::frontier<pull_all> visits EVERY vertex over the inverse CSR.
         // The explicit 4-arg form (dummy in AND out frontier) is kept DELIBERATELY
@@ -422,11 +414,10 @@ public:
         };
         auto e = weighted ? pull(detail::PRPullFunctor<true>{scaled_rank, new_rank})
                           : pull(detail::PRPullFunctor<false>{scaled_rank, new_rank});
+        sygraph::Counters::label("pull", iter);
         e.waitAndThrow();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::Pull");
         sygraph::Profiler::addVisitedEdges(G.getEdgeCount());
-#endif
       }
 
       // Probe: record the advance time of iter 0 (push) and iter 1 (pull); after the
@@ -467,9 +458,7 @@ public:
               });
         });
         e.wait();
-#ifdef ENABLE_PROFILING
         sygraph::Profiler::addEvent(e, "PR::UpdateAndDangling");
-#endif
       }
 
       // Convergence check (L-infinity norm).
@@ -591,36 +580,42 @@ public:
       *dangling = 0;
       *delta = 0;
 
-      q.submit([&](sycl::handler& cgh) {
-         cgh.parallel_for(sycl::range<1>(n), sycl::reduction(dangling, sycl::plus<RankT>()), [=](sycl::id<1> i, auto& sum) {
-           if (degree[i] == RankT(0)) { sum += rank[i]; }
-         });
-       }).wait();
+      auto ev = q.submit([&](sycl::handler& cgh) {
+        cgh.parallel_for(sycl::range<1>(n), sycl::reduction(dangling, sycl::plus<RankT>()), [=](sycl::id<1> i, auto& sum) {
+          if (degree[i] == RankT(0)) { sum += rank[i]; }
+        });
+      });
+      ev.wait();
+      sygraph::Profiler::addEvent(ev, "HypergraphPR::Dangling");
 
       if (m > 0) {
-        q.parallel_for(sycl::range<1>(m), [=](sycl::id<1> i) {
-           auto e = static_cast<vertex_t>(i[0]);
-           size_t card = csc.getDegree(e);
-           RankT sum = 0;
-           for (auto it = csc.begin(e); it != csc.end(e); ++it) {
-             if (degree[*it] > RankT(0)) { sum += rank[*it] / degree[*it]; }
-           }
-           RankT w = hw ? static_cast<RankT>(hw[e]) : RankT(1);
-           erank[e] = card > 0 ? w * sum / static_cast<RankT>(card) : RankT(0);
-         }).wait();
+        ev = q.parallel_for(sycl::range<1>(m), [=](sycl::id<1> i) {
+          auto e = static_cast<vertex_t>(i[0]);
+          size_t card = csc.getDegree(e);
+          RankT sum = 0;
+          for (auto it = csc.begin(e); it != csc.end(e); ++it) {
+            if (degree[*it] > RankT(0)) { sum += rank[*it] / degree[*it]; }
+          }
+          RankT w = hw ? static_cast<RankT>(hw[e]) : RankT(1);
+          erank[e] = card > 0 ? w * sum / static_cast<RankT>(card) : RankT(0);
+        });
+        ev.wait();
+        sygraph::Profiler::addEvent(ev, "HypergraphPR::Hyperedges");
       }
 
       const RankT base = (RankT(1) - d) * inv_n + d * (*dangling) * inv_n;
-      q.submit([&](sycl::handler& cgh) {
-         cgh.parallel_for(sycl::range<1>(n), sycl::reduction(delta, sycl::plus<RankT>()), [=](sycl::id<1> i, auto& diff) {
-           auto v = static_cast<vertex_t>(i[0]);
-           RankT sum = 0;
-           for (auto it = csr.begin(v); it != csr.end(v); ++it) { sum += erank[*it]; }
-           RankT r = base + d * sum;
-           next[v] = r;
-           diff += sycl::fabs(r - rank[v]);
-         });
-       }).wait();
+      ev = q.submit([&](sycl::handler& cgh) {
+        cgh.parallel_for(sycl::range<1>(n), sycl::reduction(delta, sycl::plus<RankT>()), [=](sycl::id<1> i, auto& diff) {
+          auto v = static_cast<vertex_t>(i[0]);
+          RankT sum = 0;
+          for (auto it = csr.begin(v); it != csr.end(v); ++it) { sum += erank[*it]; }
+          RankT r = base + d * sum;
+          next[v] = r;
+          diff += sycl::fabs(r - rank[v]);
+        });
+      });
+      ev.wait();
+      sygraph::Profiler::addEvent(ev, "HypergraphPR::Vertices");
 
       std::swap(_rank, _next);
       ++iter;

@@ -6,18 +6,17 @@
 
 #include <sycl/sycl.hpp>
 
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
 #include <sygraph/frontier/frontier.hpp>
 #include <sygraph/graph/graph.hpp>
 #include <sygraph/operators/advance/advance.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/sync/atomics.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/memory.hpp>
-#ifdef ENABLE_PROFILING
 #include <sygraph/utils/profiler.hpp>
-#endif
-#include <cstdint>
-#include <memory>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -151,6 +150,7 @@ public:
           vertex_t src_label = sygraph::sync::load(&labels[src]);
           return sygraph::sync::max(&labels[dst], src_label) < src_label;
         });
+    sygraph::Counters::label("init", 0);
     e1.waitAndThrow();
 
     // TODO: Add automatic load_balancing for the type of graph.
@@ -160,11 +160,10 @@ public:
             vertex_t src_label = sygraph::sync::load(&labels[src]);
             return sygraph::sync::max(&labels[dst], src_label) < src_label;
           });
+      sygraph::Counters::label("advance", iter);
       e1.waitAndThrow();
 
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e1, "advance");
-#endif
 
       sygraph::frontier::swap(in_frontier, out_frontier);
       out_frontier.clear();
@@ -259,15 +258,27 @@ public:
     auto ef = frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.hyperedges());
 
     // First round: every vertex is active. The operators take rvalue functors, hence the copies.
-    auto first_hop = to_hyperedge;
-    auto second_hop = to_vertex;
-    operators::advance::vertices<lb::workgroup_mapped, fv::vertex>(_h.vertices(), ef, std::move(first_hop)).waitAndThrow();
-    operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(_h.hyperedges(), ef, vin, std::move(second_hop)).waitAndThrow();
+    auto e = operators::advance::vertices<lb::workgroup_mapped, fv::vertex>(_h.vertices(), ef, decltype(to_hyperedge){to_hyperedge});
+    sygraph::Counters::label("init_to_hyperedges", 0);
+    e.waitAndThrow();
+    sygraph::Profiler::addEvent(e, "advance_to_hyperedges");
+    e = operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(_h.hyperedges(), ef, vin, decltype(to_vertex){to_vertex});
+    sygraph::Counters::label("init_to_vertices", 0);
+    e.waitAndThrow();
+    sygraph::Profiler::addEvent(e, "advance_to_vertices");
     ef.clear();
 
     size_t rounds = 1;
     while (!vin.empty()) {
-      operators::advance::expand(_h, vin, ef, vout, to_hyperedge, to_vertex);
+      e = operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(_h.vertices(), vin, ef, decltype(to_hyperedge){to_hyperedge});
+      sygraph::Counters::label("to_hyperedges", rounds);
+      e.waitAndThrow();
+      sygraph::Profiler::addEvent(e, "advance_to_hyperedges");
+      e = operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(_h.hyperedges(), ef, vout, decltype(to_vertex){to_vertex});
+      sygraph::Counters::label("to_vertices", rounds);
+      e.waitAndThrow();
+      sygraph::Profiler::addEvent(e, "advance_to_vertices");
+      ef.clear();
       frontier::swap(vin, vout);
       vout.clear();
       ++rounds;

@@ -6,7 +6,6 @@
 
 #include <cstddef>
 #include <stdexcept>
-#include <type_traits>
 #include <utility>
 
 #include <sycl/sycl.hpp>
@@ -34,15 +33,11 @@ namespace detail {
  *
  * @tparam Space The memory space of the device arrays.
  * @tparam IndexT The type of vertex and hyperedge ids (one type, so vertex and hyperedge frontiers share a type).
- * @tparam OffsetT The type of pin ids. Must equal `IndexT`, as for graphs.
+ * @tparam OffsetT The type of pin ids. It may be wider than `IndexT`, for incidence matrices with more pins than ids.
  * @tparam ValueT The type of pin and hyperedge weights.
  */
 template<memory::space Space, typename IndexT, typename OffsetT, typename ValueT>
 class HypergraphCSR : public Hypergraph<IndexT, OffsetT, ValueT> {
-  static_assert(std::is_same_v<IndexT, OffsetT>,
-                "HypergraphCSR requires the same type for IndexT and OffsetT: the device kernels address elements and pins with "
-                "the same 32-bit integer type.");
-
 public:
   using vertex_t = IndexT;    ///< The type of vertex ids.
   using hyperedge_t = IndexT; ///< The type of hyperedge ids.

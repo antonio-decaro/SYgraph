@@ -6,13 +6,12 @@
 
 #include <sygraph/operators/config.hpp>
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/config.hpp>
 #include <sygraph/utils/device.hpp>
 #include <sygraph/utils/memory.hpp>
+#include <sygraph/utils/profiler.hpp>
 #include <sygraph/utils/types.hpp>
 #include <sygraph/utils/vector.hpp>
-#ifdef ENABLE_PROFILING
-#include <sygraph/utils/profiler.hpp>
-#endif
 
 namespace sygraph {
 namespace frontier {
@@ -67,7 +66,7 @@ class MLBDevice {
 public:
   using bitmap_type = B;
 
-  MLBDevice(size_t num_elems) : _num_elems(num_elems) {
+  MLBDevice(size_t num_elems) : _num_elems(static_cast<T>(num_elems)) {
     _range = sizeof(bitmap_type) * sygraph::types::detail::byte_size;
     _size[0] = (num_elems / _range) + static_cast<size_t>(num_elems % _range != 0);
 
@@ -76,14 +75,14 @@ public:
 
   SYCL_EXTERNAL inline uint32_t getBitmapSize() const { return _size[0]; }
 
-  SYCL_EXTERNAL inline uint32_t getNumElems() const { return _num_elems; }
+  SYCL_EXTERNAL inline T getNumElems() const { return _num_elems; }
 
   SYCL_EXTERNAL inline const uint32_t getBitmapRange() const { return _range; }
 
   SYCL_EXTERNAL inline bitmap_type* getData() const { return _data[0]; }
 
   /// @brief Inserts `idx` if `val` is true, removes it otherwise.
-  SYCL_EXTERNAL inline void set(uint32_t idx, bool val) const {
+  SYCL_EXTERNAL inline void set(T idx, bool val) const {
     if (val) {
       insert(idx);
     } else {
@@ -106,7 +105,7 @@ public:
   }
 
   /// @brief Atomically removes `idx` from the frontier (level 0 only). Always returns true.
-  SYCL_EXTERNAL inline bool remove(uint32_t idx) const {
+  SYCL_EXTERNAL inline bool remove(T idx) const {
     sycl::atomic_ref<bitmap_type, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(_data[0][getBitmapIndex(idx)]);
     ref &= ~(static_cast<bitmap_type>(static_cast<bitmap_type>(1) << (idx % _range)));
     return true;
@@ -119,7 +118,7 @@ public:
   SYCL_EXTERNAL inline void reset(uint32_t id) const { _data[id] = static_cast<bitmap_type>(0); }
 
   /// @brief Returns whether `idx` is in the frontier.
-  SYCL_EXTERNAL inline bool check(uint32_t idx) const { return _data[0][idx / _range] & (static_cast<bitmap_type>(1) << (idx % _range)); }
+  SYCL_EXTERNAL inline bool check(T idx) const { return _data[0][idx / _range] & (static_cast<bitmap_type>(1) << (idx % _range)); }
 
   SYCL_EXTERNAL inline bool empty() const {
     bitmap_type any = static_cast<bitmap_type>(0);
@@ -129,7 +128,8 @@ public:
 
   SYCL_EXTERNAL inline bool empty(uint32_t el_idx, uint16_t level) const { return _data[level][el_idx]; }
 
-  SYCL_EXTERNAL inline const uint32_t getBitmapIndex(uint32_t idx) const { return idx / _range; }
+  /// @brief Returns the index of the level-0 word that holds element `idx`.
+  SYCL_EXTERNAL inline const uint32_t getBitmapIndex(T idx) const { return static_cast<uint32_t>(idx / _range); }
 
   SYCL_EXTERNAL inline int* getOffsets() const { return _offsets; }
 
@@ -139,7 +139,7 @@ public:
 
   SYCL_EXTERNAL inline bitmap_type* getData(const uint level) const { return _data[level]; }
 
-  SYCL_EXTERNAL inline bool check(const uint level, uint32_t idx) const {
+  SYCL_EXTERNAL inline bool check(const uint level, T idx) const {
     return _data[level][idx / _range] & (static_cast<bitmap_type>(1) << (idx % _range));
   }
 
@@ -155,7 +155,7 @@ public:
 
 protected:
   uint _range;                ///< The range of the bitmap.
-  uint32_t _num_elems;        ///< The number of elements in the bitmap.
+  T _num_elems;               ///< The number of elements in the bitmap.
   uint32_t _size[Levels];     ///< The size of the bitmap.
   bitmap_type* _data[Levels]; ///< Pointer to the bitmap.
 
@@ -239,7 +239,7 @@ public:
   bool empty() const {
     auto bitmap = this->getDeviceFrontier();
 
-    const size_t local_size = types::detail::COMPUTE_UNIT_SIZE;
+    const size_t local_size = sygraph::config::getWorkGroupSize(_queue);
     const size_t global_size = local_size * sygraph::detail::device::getNumComputeUnits(_queue);
 
     // Upper levels only mark words that may hold elements (remove() clears level 0 alone), so scan level 0.
@@ -263,9 +263,7 @@ public:
       });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "isFrontierEmpty");
-#endif
     return !check_buf.get_host_access()[0];
   }
 
@@ -278,9 +276,7 @@ public:
       cgh.single_task([=]() { check_acc[0] = bitmap.check(idx); });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "checkFrontierElement");
-#endif
     sycl::host_accessor check_acc(check_buf);
     return check_acc[0];
   }
@@ -292,9 +288,7 @@ public:
       cgh.single_task([=]() { bitmap.insert(idx); });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "insertFrontierElement");
-#endif
     return true;
   }
 
@@ -305,9 +299,7 @@ public:
       cgh.single_task([=]() { bitmap.remove(idx); });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "removeFrontierElement");
-#endif
     return true;
   }
 
@@ -331,16 +323,15 @@ public:
       });
     });
     e.wait();
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "computeFrontierSize");
-#endif
     sycl::host_accessor<size_t, 1> size_acc(size_buf);
     return size_acc[0];
   }
 
-  /// @brief Adds the elements of `other` to this frontier (union). Blocking.
-  void merge(const FrontierMLB<T>& other) {
+  /// @brief Adds the elements of `other` to this frontier (union). Non-blocking.
+  sygraph::Event merge(const FrontierMLB<T>& other) {
     // Every level is combined so that the upper levels keep marking all words that may hold elements.
+    std::vector<sycl::event> events;
     for (uint level = 0; level < Levels; level++) {
       auto e = _queue.submit([&](sycl::handler& cgh) {
         auto* data = this->getDeviceFrontier().getData(level);
@@ -348,16 +339,16 @@ public:
         cgh.parallel_for<merge_mlb_frontier_kernel>(sycl::range<1>(_bitmap.getBitmapSize(level)),
                                                     [=](sycl::id<1> idx) { data[idx] |= other_data[idx]; });
       });
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "mergeFrontier");
-#endif
+      events.push_back(e);
     }
-    _queue.wait();
+    return joinEvents(events);
   }
 
-  /// @brief Keeps only the elements also in `other` (intersection). Blocking.
-  void intersect(const FrontierMLB<T>& other) {
+  /// @brief Keeps only the elements also in `other` (intersection). Non-blocking.
+  sygraph::Event intersect(const FrontierMLB<T>& other) {
     // Every level is combined so that the upper levels keep marking all words that may hold elements.
+    std::vector<sycl::event> events;
     for (uint level = 0; level < Levels; level++) {
       auto e = _queue.submit([&](sycl::handler& cgh) {
         auto* data = this->getDeviceFrontier().getData(level);
@@ -365,12 +356,26 @@ public:
         cgh.parallel_for<intersect_mlb_frontier_kernel>(sycl::range<1>(_bitmap.getBitmapSize(level)),
                                                         [=](sycl::id<1> idx) { data[idx] &= other_data[idx]; });
       });
-#ifdef ENABLE_PROFILING
       sygraph::Profiler::addEvent(e, "intersectFrontier");
-#endif
+      events.push_back(e);
     }
-    _queue.wait();
+    return joinEvents(events);
   }
+
+  /// @brief Removes the elements of `other` from this frontier (difference). Non-blocking.
+  sygraph::Event subtract(const FrontierMLB<T>& other) {
+    // Level 0 only: the upper levels may then mark words that became empty, as after remove().
+    auto e = _queue.submit([&](sycl::handler& cgh) {
+      auto* data = this->getDeviceFrontier().getData(0);
+      auto* other_data = other.getDeviceFrontier().getData(0);
+      cgh.parallel_for(sycl::range<1>(_bitmap.getBitmapSize(0)), [=](sycl::id<1> idx) { data[idx] &= ~other_data[idx]; });
+    });
+    sygraph::Profiler::addEvent(e, "subtractFrontier");
+    return {e};
+  }
+
+  /// @brief The queue the frontier was created with.
+  sycl::queue& getQueue() const { return _queue; }
 
   /// @brief Copies every bitmap level to host memory, for loadState(). Blocking.
   sygraph::frontier::detail::BitmapState<Levels, bitmap_type> saveState() {
@@ -380,9 +385,7 @@ public:
       state.size[i] = _bitmap.getBitmapSize(i);
       state.data[i].resize(state.size[i]);
       auto e = _queue.copy(_bitmap.getData(i), state.data[i].data(), state.size[i]);
-#ifdef ENABLE_PROFILING
-      sygraph::Profiler::addEvent(e, "saveFrontierState_level_" + std::to_string(i));
-#endif
+      sygraph::Profiler::addEvent(e, "saveFrontierState_level_", i);
     }
 
     _queue.wait();
@@ -395,9 +398,7 @@ public:
     for (size_t i = 0; i < Levels; i++) {
       assert(state.size[i] == _bitmap.getBitmapSize(i));
       auto e = _queue.copy(state.data[i].data(), _bitmap.getData(i), state.size[i]);
-#ifdef ENABLE_PROFILING
-      sygraph::Profiler::addEvent(e, "loadFrontierState_level_" + std::to_string(i));
-#endif
+      sygraph::Profiler::addEvent(e, "loadFrontierState_level_", i);
     }
     _queue.wait();
   }
@@ -407,14 +408,10 @@ public:
     sycl::event e;
     for (size_t i = 0; i < Levels; i++) {
       e = _queue.fill(_bitmap.getData(i), static_cast<bitmap_type>(0), _bitmap.getBitmapSize(i));
-#ifdef ENABLE_PROFILING
-      sygraph::Profiler::addEvent(e, "clearFrontierLevel_" + std::to_string(i));
-#endif
+      sygraph::Profiler::addEvent(e, "clearFrontierLevel_", i);
     }
     e = _queue.fill(_bitmap.getOffsetsSize(), static_cast<uint32_t>(0), 1);
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "clearFrontierOffsets");
-#endif
     _queue.wait();
   }
 
@@ -426,7 +423,7 @@ public:
    * @param invert If true, computes the inactive frontier instead (for pull-based advance operations).
    */
   sycl::event computeActiveFrontier(bool invert = false) const {
-    sycl::range<1> local_range{types::detail::COMPUTE_UNIT_SIZE};
+    sycl::range<1> local_range{sygraph::config::getWorkGroupSize(_queue)};
     auto bitmap = this->getDeviceFrontier();
     size_t size = bitmap.getBitmapSize(1);
     size_t level0_size = bitmap.getBitmapSize(0);
@@ -440,6 +437,7 @@ public:
     auto e = this->_queue.submit([&](sycl::handler& cgh) {
       cgh.depends_on(reset_e);
       // Each round, a work-item scans at most one level-1 word, which yields at most `range` offsets.
+      // TODO: this buffer exceeds 64 KB at the default sizes; see the @todo on sygraph::config::setWorkGroupSize.
       sycl::local_accessor<int, 1> local_offsets(local_range[0] * range, cgh);
       sycl::local_accessor<uint32_t, 1> local_size(1, cgh);
 
@@ -481,13 +479,21 @@ public:
           });
     });
 
-#ifdef ENABLE_PROFILING
     sygraph::Profiler::addEvent(e, "computeActiveFrontier");
-#endif
     return e;
   }
 
   static void swap(FrontierMLB<T>& a, FrontierMLB<T>& b) { std::swap(a._bitmap, b._bitmap); }
+
+private:
+  /// @brief Returns one event that completes after all `events`.
+  sygraph::Event joinEvents(const std::vector<sycl::event>& events) const {
+    return {_queue.submit([&](sycl::handler& cgh) {
+      cgh.depends_on(events);
+      cgh.single_task([]() {});
+    })};
+  }
+
 
 protected:
   sycl::queue& _queue;    ///< The SYCL queue used for memory allocation.

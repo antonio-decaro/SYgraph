@@ -13,6 +13,7 @@
 #include <sygraph/operators/advance/workitem_mapped.hpp>
 #include <sygraph/operators/config.hpp>
 #include <sygraph/sycl/event.hpp>
+#include <sygraph/utils/counters.hpp>
 #include <sygraph/utils/vector.hpp>
 
 namespace sygraph {
@@ -38,9 +39,7 @@ sygraph::detail::kernel::LaunchConfig buildLaunchConfig(const GraphT& graph, con
   config.dependency.wait_and_throw();
   auto copy_e = q.copy(in_dev_frontier.getOffsetsSize(), &active_size, 1);
   copy_e.wait();
-#ifdef ENABLE_PROFILING
   sygraph::Profiler::addEvent(copy_e, "frontier_size_fetch");
-#endif
   const size_t bitmap_range = in.getBitmapRange();
   requested_global = static_cast<size_t>(active_size) * bitmap_range;
   config.global = {sygraph::detail::kernel::ensureLocalMultiple(requested_global, config.local[0])};
@@ -68,6 +67,8 @@ launchBitmapKernelExternal(GraphT& graph, const sygraph::frontier::Frontier<T, F
   auto in_dev = in.getDeviceFrontier();
   uint8_t bitmap_range = in_dev.getBitmapRange();
 
+  const CounterDevice counters = sygraph::Counters::begin(q, config.global[0], config.local[0], "filter::external");
+
   sygraph::Event e = q.submit([&](sycl::handler& cgh) {
     cgh.parallel_for(sycl::nd_range<1>{config.global, config.local}, [=](sycl::nd_item<1> item) {
       auto lid = item.get_local_id();
@@ -77,7 +78,13 @@ launchBitmapKernelExternal(GraphT& graph, const sygraph::frontier::Frontier<T, F
 
       size_t actual_id = bitmap_offsets[group_id] * bitmap_range + lid;
 
-      if (actual_id < num_nodes && in_dev.check(actual_id) && functor(actual_id)) { out_dev.insert(actual_id); }
+      if (actual_id < num_nodes && in_dev.check(actual_id)) {
+        counters.add(item, counter::vertices);
+        if (functor(actual_id)) {
+          counters.addInsert(item, out_dev, actual_id);
+          out_dev.insert(actual_id);
+        }
+      }
     });
   });
 
@@ -101,6 +108,8 @@ sygraph::Event launchBitmapKernelInplace(GraphT& graph, const sygraph::frontier:
 
   using type_t = T;
 
+  const CounterDevice counters = sygraph::Counters::begin(q, config.global[0], config.local[0], "filter::inplace");
+
   sygraph::Event e = q.submit([&](sycl::handler& cgh) {
     cgh.parallel_for(sycl::nd_range<1>{config.global, config.local}, [=](sycl::nd_item<1> item) {
       auto lid = item.get_local_id();
@@ -110,7 +119,13 @@ sygraph::Event launchBitmapKernelInplace(GraphT& graph, const sygraph::frontier:
 
       size_t actual_id = bitmap_offsets[group_id] * bitmap_range + lid;
 
-      if (actual_id < num_nodes && dev_frontier.check(actual_id) && functor(actual_id)) { dev_frontier.remove(actual_id); }
+      if (actual_id < num_nodes && dev_frontier.check(actual_id)) {
+        counters.add(item, counter::vertices);
+        if (functor(actual_id)) {
+          counters.addRemove(item);
+          dev_frontier.remove(actual_id);
+        }
+      }
     });
   });
 
