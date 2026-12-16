@@ -413,13 +413,19 @@
         });
       });
 
+      // When no pair ever pulls, every cell is a push run with the hybrid's bookkeeping: no pair is "best".
+      var pulls = Object.keys(runs).some(function (k) {
+        return k !== "push" && k !== "pull" && runs[k].some(function (r) { return r[2] > 0; });
+      });
+      if (!pulls) bestKey = null;
+
       var panel = html("div", "perf-hy-panel", grid);
       panel.style.width = panelW + "px";
       html("div", "perf-hy-title", panel, g);
       var sub = bestKey && push
         ? "best α=" + compact(bestKey.split(",")[0]) + ", β=" + compact(bestKey.split(",")[1]) + " · " +
           (push.median / bestMs).toFixed(2) + "x"
-        : "";
+        : !pulls && push ? "no pair pulls · " + (push.median / bestMs).toFixed(2) + "x at best" : "";
       html("div", "perf-hy-sub", panel, sub);
 
       var root = svg("svg", { width: left + plotW + 4, height: height, class: "perf-svg perf-hy-svg", tabindex: 0 }, panel);
@@ -527,7 +533,7 @@
     var lines = [];
     if (push) lines.push(speedText(push.median / s.median) + " (" + formatMs(push.median) + ")");
     if (pull) lines.push("pull only: " + formatMs(pull.median));
-    lines.push("pull on " + s.pulls + " of " + s.iters + " levels (median)");
+    lines.push("pull on " + Math.round(s.pulls) + " of " + Math.round(s.iters) + " levels (median)");
     lines.forEach(function (t) { html("div", "perf-tt-sub perf-tt-line", tooltip, t); });
     var list = html("div", "perf-tt-runs", tooltip);
     s.runs.forEach(function (r) {

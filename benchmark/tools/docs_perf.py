@@ -247,7 +247,12 @@ def hybrid_table(hybrid):
             cells.append(cell(hybrid_median(runs, "pull"), push))
         if overall:
             cells.append(cell(hybrid_median(runs, overall), push))
-        cells += [param(alpha), param(beta), cell(best, push), f"{pulls} of {iters}"]
+        if not any(r[2] for k, v in runs.items() if k not in ("push", "pull") for r in v):
+            # No pair ever pulls: every cell runs push with the hybrid's bookkeeping, so no pair is "best".
+            alpha = beta = "–"
+        else:
+            alpha, beta = param(alpha), param(beta)
+        cells += [alpha, beta, cell(best, push), f"{pulls} of {iters}"]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
