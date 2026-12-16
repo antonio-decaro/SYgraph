@@ -6,16 +6,7 @@ SYgraph follows the *frontier-centric* model of GPU graph analytics: an algorith
 **operators** to a **frontier**, the set of vertices that are active in the current iteration. This page introduces the
 building blocks and how they fit together.
 
-```
-          host                                  device
-  ┌──────────────────────┐   build::fromCSR   ┌─────────────────────────────┐
-  │ file ─▶ COO ─▶ CSR   │ ─────────────────▶ │ Graph (CSR + inverse CSR)   │
-  └──────────────────────┘                    │                             │
-                                              │  in frontier ──operator──▶  │
-                                              │       ▲        out frontier │
-                                              │       └────── swap ─────────┘
-                                              └─────────────────────────────┘
-```
+\htmlinclude core-concepts.svg
 
 ## Namespaces
 
