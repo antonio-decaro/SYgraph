@@ -94,6 +94,9 @@ if (SYGRAPH_DOCS)
   set(DOXYGEN_LOGO_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-light.png")
   set(DOXYGEN_LOGO_DARK_PATH "${CMAKE_SOURCE_DIR}/docs/images/sygraph-logo-dark.png")
 
+  # Diagrams inlined in the pages with \htmlinclude, so they follow the light and dark themes.
+  set(DOXYGEN_EXAMPLE_PATH "${CMAKE_SOURCE_DIR}/docs/images")
+
   # doxygen-awesome-css theme (sidebar-only variant with dark mode toggle).
   set(_awesome_dir "${CMAKE_SOURCE_DIR}/docs/doxygen-awesome")
   set(DOXYGEN_EXTRA_STYLE
