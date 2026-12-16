@@ -189,7 +189,13 @@ on an out-of-order queue, wait for the advance and the clear.
 
 ## Filter
 
-Filter operators select vertices of a frontier with a predicate `bool(vertex_t v)`.
+Filter operators select vertices of a frontier with a predicate `bool(vertex_t v)`. `external` and `split` read
+and write any frontier type (for example a `sparse` input into an `mlb` output); `inplace` removes elements, so it
+needs an `mlb` frontier.
+
+Over an `mlb` input, the launch lists the active words and reads their count, which blocks. Over a `sparse` input,
+the kernel reads the list's size on the device, and `sparse` outputs are cleared without blocking: with an in-order
+queue the call returns at once.
 
 ### filter::external
 
@@ -197,7 +203,8 @@ Filter operators select vertices of a frontier with a predicate `bool(vertex_t v
 sygraph::Event external(GraphT& graph, const Frontier& in, Frontier& out, LambdaT&& predicate);
 ```
 
-Clears `out`, then inserts every active vertex of `in` for which the predicate returns `true`. `in` is not modified.
+Clears `out`, then inserts every active vertex of `in` for which the predicate returns `true`. `in` is not modified,
+and `out` may have another type than `in`.
 
 ```cpp
 // Keep only the vertices not yet visited in this iteration (SSSP uses this to deduplicate).
@@ -207,6 +214,21 @@ ops::filter::external(G, out, in, [=](auto v) -> bool {
   visited[v] = iter;
   return true;
 }).waitAndThrow();
+```
+
+### filter::split
+
+```cpp
+sygraph::Event split(GraphT& graph, const Frontier& in, Frontier& out_true, Frontier& out_false, LambdaT&& predicate);
+```
+
+Clears both outputs, then inserts every active vertex of `in` into `out_true` if the predicate returns `true`, into
+`out_false` otherwise. `in` is not modified. The three frontiers may have different types, and must be distinct.
+
+```cpp
+// Delta-stepping: move the vertices of the next bucket from the far pile to the near frontier.
+ops::filter::split(G, far, near, far_next, [=](auto v) { return dist[v] < threshold; }).waitAndThrow();
+sygraph::frontier::swap(far, far_next);
 ```
 
 ### filter::inplace
@@ -228,8 +250,8 @@ ops::filter::inplace(G, frontier, [=](auto v) { return g.getDegree(v) == 0; }).w
 
 ## Compute
 
-Compute operators run a functor over the active vertices of a frontier, without touching edges. Both need an `mlb`
-frontier and `frontier_view::vertex`.
+Compute operators run a functor over the active vertices of a frontier, without touching edges. Both accept `mlb` and
+`sparse` frontiers, with `frontier_view::vertex`.
 
 ### compute::execute
 
@@ -300,8 +322,9 @@ inside an advance functor.
 | `advance::frontier` (push) | mlb, sparse (or bitmap) | input and output types may differ; `reuse_active_list` with mlb only; `subgroup_mapped`, `workitem_mapped` need a sparse input; `bucketing` no sparse input |
 | `advance::frontier` (pull, pull_all) | mlb | `workgroup_mapped` or `bucketing` only; no `reuse_active_list` |
 | `advance::vertices` | — (output: mlb) | push only; `workgroup_mapped` or `bucketing` |
-| `filter::external`, `filter::inplace` | mlb | |
-| `compute::execute`, `compute::reduce` | mlb | `frontier_view::vertex` only, default `expected_size` only |
+| `filter::external`, `filter::split` | mlb, sparse | input and output types may differ |
+| `filter::inplace` | mlb | |
+| `compute::execute`, `compute::reduce` | mlb, sparse | `frontier_view::vertex` only, default `expected_size` only |
 | `intersection::execute` | bitmap | functor ignored |
 
 ## Fusing work into operators
@@ -319,3 +342,19 @@ ops::advance::frontier<load_balancer::workgroup_mapped, frontier_view::vertex, f
 ```
 
 One kernel traverses the edges, updates the distances and builds the next frontier.
+
+The functor may also insert into frontiers other than the operator's output: capture their device view
+(`getDeviceFrontier()`, trivially copyable) and call its `insert()`. Delta-stepping SSSP sends the vertices below the
+current threshold to the output and the others to a far pile:
+
+```cpp
+auto far_dev = far.getDeviceFrontier();
+ops::advance::frontier<load_balancer::automatic, frontier_view::vertex, frontier_view::vertex>(
+    G, near, near_out, [=](auto src, auto dst, auto edge, auto weight) -> bool {
+      weight_t candidate = sygraph::sync::load(dist + src) + weight;
+      if (!(candidate < sygraph::sync::min(dist + dst, &candidate))) return false;   // no improvement
+      if (candidate < threshold) return true;                                        // this bucket
+      far_dev.insert(dst);                                                           // a later bucket
+      return false;
+    });
+```
