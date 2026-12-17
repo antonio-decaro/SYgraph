@@ -24,6 +24,7 @@ link_libraries(sygraph CLI11::CLI11)
 
 add_executable(bfs bfs/bfs.cpp)
 add_executable(hyper_bfs bfs/hyper_bfs.cpp)
+add_executable(s_line s_line/s_line.cpp)
 add_executable(sssp sssp/sssp.cpp)
 add_executable(tc tc/tc.cpp)
 add_executable(bc bc/bc.cpp)

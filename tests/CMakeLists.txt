@@ -47,6 +47,7 @@ add_executable(hypergraph_bipartite graph/hypergraph_bipartite.cpp)
 add_executable(hypergraph_operators operators/hypergraph_operators.cpp)
 add_executable(advance_rectangular_pull operators/advance_rectangular_pull.cpp)
 add_executable(hypergraph_algorithms algorithms/hypergraph.cpp)
+add_executable(overlap_operator operators/overlap.cpp)
 
 get_directory_property(all_targets BUILDSYSTEM_TARGETS)
 
@@ -383,5 +384,16 @@ set_tests_properties(
   hypergraph_operators
   advance_rectangular_pull
   hypergraph_algorithms
+  PROPERTIES ENVIRONMENT "${SYGRAPH_TEST_ENV}"
+)
+
+add_test(
+  NAME overlap_operator
+  COMMAND overlap_operator
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+set_tests_properties(
+  overlap_operator
   PROPERTIES ENVIRONMENT "${SYGRAPH_TEST_ENV}"
 )

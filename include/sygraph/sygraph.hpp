@@ -37,6 +37,7 @@
 #include <sygraph/operators/filter/filter.hpp>
 #include <sygraph/operators/for/for.hpp>
 #include <sygraph/operators/intersection/intersection.hpp>
+#include <sygraph/operators/overlap/overlap.hpp>
 
 // Include algorithms
 #include <sygraph/algorithms/bc.hpp>
@@ -46,6 +47,7 @@
 #include <sygraph/algorithms/tc.hpp>
 #include <sygraph/algorithms/pr.hpp>
 #include <sygraph/algorithms/kcore.hpp>
+#include <sygraph/algorithms/s_line.hpp>
 
 // Include sync
 #include <sygraph/sync/atomics.hpp>
