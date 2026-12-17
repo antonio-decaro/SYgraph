@@ -32,9 +32,11 @@ namespace operators {
  * - W(f) <= `Config::tiny_max_work`: a sub-group, with a 256-slot table in local memory;
  * - W(f) <= `Config::small_max_work`: a sub-group, with a 1024-slot table in local memory;
  * - W(f) <= `Config::workgroup_max_work`: a work-group, with a 4096-slot table in local memory;
- * - W(f) <= `Config::global_table_slots` / 2: a work-group, with a hash table in global memory;
- * - W(f) < `Config::device_min_work`: a work-group, with a dense counter per hyperedge in global memory and a list of
- *   the counters it touched;
+ * - W(f) <= `Config::global_table_slots` / 2: a work-group that partitions f's neighbour occurrences into hash buckets
+ *   in a global buffer and counts each bucket in a local-memory table (detail::partitionCount), so no atomic touches
+ *   global memory;
+ * - W(f) < `Config::device_min_work`: the same with a second partition level, buffers sized per hyperedge and taken
+ *   from two pools in batches, heaviest hyperedges first;
  * - larger: the whole device, one hyperedge at a time, with one dense counter array.
  * Hyperedges with fewer than `s` vertices are skipped before any counting. For s > 1, prefix filtering leaves the
  * min(s - 1, 2) highest-degree vertices of f out of the count and checks them only for the candidates found (see
@@ -67,14 +69,17 @@ struct Config {
   uint32_t workgroup_max_work = 2048;     ///< largest W(f) given to a work-group with a 4096-slot table (at most 2048)
   uint32_t global_table_slots = 1u << 18; ///< slots of each work-group's global-memory table (a power of two)
   uint64_t device_min_work = 1ull << 24;  ///< smallest W(f) processed by the whole device rather than one work-group
-  /// fraction of the device memory the dense counters of the work-group tier may take (each work-group needs 8 bytes
-  /// per hyperedge)
-  float dense_memory_fraction = 0.25f;
+  /// fraction of the device memory the two partition pools of the pooled tier may take (8 bytes per occurrence of a
+  /// batch)
+  float pool_memory_fraction = 0.4f;
   uint32_t group_classify_from = 1024; ///< hyperedges with more vertices are classified by a work-group, not one work-item
   /// prefix filtering is used on a hyperedge of the global tier when the work it removes is at least this percentage of
   /// the work left; 0 disables it
   uint32_t filter_ratio = 25;
-  bool try_local = true; ///< global tier: first try a local-memory table, falling back to the global one if it fills up
+  bool try_local = false; ///< global tier without partitioning: first try a local-memory table, falling back to the global one
+  /// global tier: partition f's neighbour occurrences into hash buckets in global memory (no atomics there), then count
+  /// each bucket in a local-memory table
+  bool partition = true;
 };
 
 namespace detail {
@@ -85,8 +90,11 @@ inline constexpr uint32_t wg_size = 256;
 inline constexpr uint32_t tiny_slots = 256;
 inline constexpr uint32_t small_slots = 1024;
 inline constexpr uint32_t wg_slots = 4096;
-inline constexpr uint32_t try_slots = 8192; ///< slots of the optimistic local table of the global tier
-inline constexpr uint32_t dense_wg = 512;   ///< work-group size of the dense and device tiers
+inline constexpr uint32_t try_slots = 8192;    ///< slots of the optimistic local table of the global tier
+inline constexpr uint32_t bucket_slots = 2048; ///< local table of the partitioned global tier
+inline constexpr uint32_t bucket_target = 512; ///< average occurrences per bucket the partition aims at
+inline constexpr uint32_t max_buckets = 256;   ///< at most one bucket per work-item of a 256-wide work-group
+inline constexpr uint32_t dense_wg = 512;      ///< work-group size of the dense and device tiers
 inline constexpr uint32_t num_tiers = 6;
 SYCL_EXTERNAL inline int tierOf(uint64_t work, uint32_t lim0, uint32_t lim1, uint32_t lim2, uint64_t lim3, uint64_t lim4) {
   return work == 0 ? -1 : work <= lim0 ? 0 : work <= lim1 ? 1 : work <= lim2 ? 2 : work <= lim3 ? 3 : work < lim4 ? 4 : 5;
@@ -397,6 +405,140 @@ SYCL_EXTERNAL inline bool tryLocal(
   return ok;
 }
 
+/// @brief Local-memory scratch of the partitioned counting: two levels of bucket offsets and a small hash table.
+struct PartitionScratch {
+  uint32_t* hist;    ///< max_buckets
+  uint32_t* cursor;  ///< max_buckets
+  uint32_t* hist2;   ///< max_buckets
+  uint32_t* cursor2; ///< max_buckets
+  uint32_t* lkeys;   ///< bucket_slots
+  uint32_t* lcounts; ///< bucket_slots
+  uint32_t* prefix;  ///< team size
+  uint32_t* starts;  ///< team size
+};
+
+/// @brief Counts the `n` occurrences `src[0..n)` (all of one bucket) in a hash table and reports f's s-neighbours among
+///        them: in local memory when they fit, else in the work-group's global table.
+template<typename Team, typename A>
+SYCL_EXTERNAL inline void countBucket(const Team& team,
+                                      const A& a,
+                                      uint32_t f,
+                                      const Plan& plan,
+                                      const uint32_t* src,
+                                      uint32_t n,
+                                      const PartitionScratch& ls,
+                                      uint32_t* gkeys,
+                                      uint32_t* gcounts,
+                                      uint32_t gcap) {
+  const uint32_t lid = static_cast<uint32_t>(team.get_local_linear_id());
+  const uint32_t tsize = static_cast<uint32_t>(team.get_local_linear_range());
+  const bool local = 2 * n <= bucket_slots;
+  const uint32_t cap = local ? nextPow2(2 * n) : sycl::min(gcap, nextPow2(2 * n));
+  uint32_t* keys = local ? ls.lkeys : gkeys;
+  uint32_t* counts = local ? ls.lcounts : gcounts;
+  for (uint32_t j = lid; j < n; j += tsize) {
+    const uint32_t e = src[j];
+    const bool ok = local ? tableAdd<sycl::memory_scope::work_group, sycl::access::address_space::local_space>(keys, counts, cap, e)
+                          : tableAdd<sycl::memory_scope::device, sycl::access::address_space::global_space>(keys, counts, cap, e);
+    if (!ok) { sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device>(*a.overflow).store(1u); }
+  }
+  sycl::group_barrier(team);
+  for (uint32_t slot = lid; slot < cap; slot += tsize) {
+    const uint32_t e = keys[slot];
+    if (e != empty_key) {
+      report(a, f, plan, e, counts[slot]);
+      keys[slot] = empty_key;
+      counts[slot] = 0;
+    }
+  }
+  sycl::group_barrier(team);
+}
+
+/// @brief Exclusive scan of `nb` <= team size bucket counts in `hist`, written to `hist` (starts) and `cursor`.
+template<typename Team>
+SYCL_EXTERNAL inline void scanBuckets(const Team& team, uint32_t nb, uint32_t* hist, uint32_t* cursor) {
+  const uint32_t lid = static_cast<uint32_t>(team.get_local_linear_id());
+  const uint32_t mine = lid < nb ? hist[lid] : 0u;
+  const uint32_t ex = sycl::exclusive_scan_over_group(team, mine, sycl::plus<uint32_t>());
+  sycl::group_barrier(team);
+  if (lid < nb) {
+    hist[lid] = ex;
+    cursor[lid] = ex;
+  }
+  sycl::group_barrier(team);
+}
+
+/// @brief log2 of the bucket count that brings `n` occurrences to about `bucket_target` per bucket (at most max_buckets).
+SYCL_EXTERNAL inline uint32_t bucketBits(uint64_t n) {
+  uint32_t logp = 0;
+  while ((1u << logp) < max_buckets && (static_cast<uint64_t>(bucket_target) << logp) < n) { ++logp; }
+  return logp;
+}
+
+/**
+ * @brief Partitioned counting of one hyperedge by a work-group, without atomics in global memory.
+ *
+ * Global-memory hash tables pay a random read-modify-write in DRAM per occurrence. Here the work-group walks f twice:
+ * the first walk builds a histogram of hash buckets of the neighbour ids in local memory, the second scatters each
+ * occurrence into its bucket of `buf` (positions from local counters). Each bucket is then counted in a local-memory
+ * table and reported. When a bucket is still too large for the local table (W(f) above max_buckets x bucket_target, or
+ * a skewed hash), it is partitioned again on the next hash bits into `buf2`, and a sub-bucket still too large is counted
+ * in the work-group's global table.
+ *
+ * `buf` and `buf2` hold at least W(f) entries each.
+ */
+template<typename Team, typename A>
+SYCL_EXTERNAL inline void partitionCount(const Team& team,
+                                         const A& a,
+                                         uint32_t f,
+                                         const Plan& plan,
+                                         uint32_t* buf,
+                                         uint32_t* buf2,
+                                         uint32_t* gkeys,
+                                         uint32_t* gcounts,
+                                         uint32_t gcap,
+                                         const PartitionScratch& ls) {
+  using lref = sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group, sycl::access::address_space::local_space>;
+  const uint32_t lid = static_cast<uint32_t>(team.get_local_linear_id());
+  const uint32_t tsize = static_cast<uint32_t>(team.get_local_linear_range());
+  const uint32_t logp = bucketBits(plan.work);
+  const uint32_t nb = 1u << logp;
+  auto bucket = [=](uint32_t e) { return logp == 0 ? 0u : hashKey(e) >> (32 - logp); };
+  for (uint32_t b = lid; b < nb; b += tsize) { ls.hist[b] = 0; }
+  sycl::group_barrier(team);
+  walk(team, a, f, plan, 0, 1, ls.prefix, ls.starts, [&](uint32_t e) { lref(ls.hist[bucket(e)]).fetch_add(1u); });
+  scanBuckets(team, nb, ls.hist, ls.cursor);
+  walk(team, a, f, plan, 0, 1, ls.prefix, ls.starts, [&](uint32_t e) { buf[lref(ls.cursor[bucket(e)]).fetch_add(1u)] = e; });
+  for (uint32_t b = 0; b < nb; ++b) {
+    const uint32_t b0 = ls.hist[b];
+    const uint32_t n = ls.cursor[b] - b0;
+    if (n == 0) { continue; }
+    if (2 * n <= bucket_slots || buf2 == nullptr) {
+      countBucket(team, a, f, plan, buf + b0, n, ls, gkeys, gcounts, gcap);
+      continue;
+    }
+    // second level on the hash bits below the first level's
+    const uint32_t logq = bucketBits(n);
+    const uint32_t nq = 1u << logq;
+    auto sub = [=](uint32_t e) { return (hashKey(e) << logp) >> (32 - logq); };
+    for (uint32_t q = lid; q < nq; q += tsize) { ls.hist2[q] = 0; }
+    sycl::group_barrier(team);
+    for (uint32_t j = lid; j < n; j += tsize) { lref(ls.hist2[sub(buf[b0 + j])]).fetch_add(1u); }
+    sycl::group_barrier(team);
+    scanBuckets(team, nq, ls.hist2, ls.cursor2);
+    for (uint32_t j = lid; j < n; j += tsize) {
+      const uint32_t e = buf[b0 + j];
+      buf2[b0 + lref(ls.cursor2[sub(e)]).fetch_add(1u)] = e;
+    }
+    sycl::group_barrier(team);
+    for (uint32_t q = 0; q < nq; ++q) {
+      const uint32_t q0 = ls.hist2[q];
+      const uint32_t nqq = ls.cursor2[q] - q0;
+      if (nqq > 0) { countBucket(team, a, f, plan, buf2 + b0 + q0, nqq, ls, gkeys, gcounts, gcap); }
+    }
+  }
+}
+
 /// @brief Dense counting: adds one to `counts[e]`, and appends e to `touched` the first time.
 template<sycl::memory_scope CounterScope, sycl::access::address_space CounterSpace>
 SYCL_EXTERNAL inline void denseAdd(uint32_t* counts, uint32_t* touched, uint32_t* ntouched, uint32_t e) {
@@ -432,8 +574,12 @@ public:
     memory::detail::releaseUSM(_small, _q);
     memory::detail::releaseUSM(_keys, _q);
     memory::detail::releaseUSM(_counts, _q);
+    memory::detail::releaseUSM(_buf, _q);
     memory::detail::releaseUSM(_dense, _q);
     memory::detail::releaseUSM(_plan, _q);
+    memory::detail::releaseUSM(_pool, _q);
+    memory::detail::releaseUSM(_pool2, _q);
+    memory::detail::releaseUSM(_aux, _q);
   }
 
   const Config& config() const { return _config; }
@@ -457,6 +603,8 @@ public:
     const size_t slots = groups * _config.global_table_slots;
     _keys = memory::detail::memoryAlloc<uint32_t, memory::space::device>(slots, _q);
     _counts = memory::detail::memoryAlloc<uint32_t, memory::space::device>(slots, _q);
+    memory::detail::releaseUSM(_buf, _q);
+    _buf = memory::detail::memoryAlloc<uint32_t, memory::space::device>(slots / 2, _q);
     _q.fill(_keys, detail::empty_key, slots);
     _q.fill(_counts, 0u, slots);
     _q.wait();
@@ -464,13 +612,9 @@ public:
   }
   uint32_t* keys() const { return _keys; }
   uint32_t* counts() const { return _counts; }
+  /// partition buffer of the global tier: global_table_slots / 2 entries per work-group
+  uint32_t* buffer() const { return _buf; }
 
-  /// @brief Work-groups the dense counters may serve within `Config::dense_memory_fraction` of the device memory.
-  size_t denseGroupsFit() const {
-    const double budget
-        = static_cast<double>(_q.get_device().template get_info<sycl::info::device::global_mem_size>()) * _config.dense_memory_fraction;
-    return std::max<size_t>(1, static_cast<size_t>(budget / (8.0 * static_cast<double>(std::max<size_t>(_m, 1)))));
-  }
   /// @brief Dense counters (zeroed) and touched lists for `groups` work-groups: group g uses dense() + 2 g m.
   void ensureDense(size_t groups) {
     if (groups <= _dense_groups) { return; }
@@ -481,6 +625,31 @@ public:
     _dense_groups = groups;
   }
   uint32_t* dense() const { return _dense; }
+
+  /// @brief Entries each of the two partition pools may hold within `Config::pool_memory_fraction` of the device memory.
+  size_t poolBudget() const {
+    const double budget
+        = static_cast<double>(_q.get_device().template get_info<sycl::info::device::global_mem_size>()) * _config.pool_memory_fraction;
+    return static_cast<size_t>(budget / 8.0);
+  }
+  /// @brief Two partition pools of `entries` each, and `n` 64-bit slots for per-hyperedge work and offsets.
+  void ensurePool(size_t entries, size_t n) {
+    if (entries > _pool_entries) {
+      memory::detail::releaseUSM(_pool, _q);
+      memory::detail::releaseUSM(_pool2, _q);
+      _pool = memory::detail::memoryAlloc<uint32_t, memory::space::device>(entries, _q);
+      _pool2 = memory::detail::memoryAlloc<uint32_t, memory::space::device>(entries, _q);
+      _pool_entries = entries;
+    }
+    if (n > _aux_entries) {
+      memory::detail::releaseUSM(_aux, _q);
+      _aux = memory::detail::memoryAlloc<uint64_t, memory::space::device>(n, _q);
+      _aux_entries = n;
+    }
+  }
+  uint32_t* pool() const { return _pool; }
+  uint32_t* pool2() const { return _pool2; }
+  uint64_t* aux() const { return _aux; }
   /// @brief Device memory for one prefix-filtering plan, shared by the kernels of the device tier.
   void* plan(size_t bytes) {
     if (!_plan) { _plan = memory::detail::memoryAlloc<uint64_t, memory::space::device>((bytes + 7) / 8, _q); }
@@ -497,8 +666,14 @@ private:
   uint32_t _small_for = 0;
   uint32_t* _keys = nullptr;
   uint32_t* _counts = nullptr;
+  uint32_t* _buf = nullptr;
   size_t _table_groups = 0;
   uint32_t* _dense = nullptr;
+  uint32_t* _pool = nullptr;
+  uint32_t* _pool2 = nullptr;
+  size_t _pool_entries = 0;
+  uint64_t* _aux = nullptr;
+  size_t _aux_entries = 0;
   size_t _dense_groups = 0;
   uint64_t* _plan = nullptr;
 };
@@ -730,20 +905,38 @@ sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t 
     uint32_t* gcounts = ws.counts();
     const uint32_t* l3 = lists[3];
     const bool try_local = cfg.try_local && H.getHyperedgeCount() < (1u << 24) - 1;
+    const bool partition = cfg.partition;
+    uint32_t* gbuf = ws.buffer();
+    const uint32_t lw = try_local && !partition ? try_slots : 1; // local memory only for the mode in use
+    const uint32_t bw = partition ? bucket_slots : 1;
     last = q.submit([&](sycl::handler& h) {
       sycl::local_accessor<uint32_t, 1> prefix(wg_size, h);
       sycl::local_accessor<uint32_t, 1> starts(wg_size, h);
-      sycl::local_accessor<uint32_t, 1> lwords(try_slots, h);
+      sycl::local_accessor<uint32_t, 1> lwords(lw, h);
       sycl::local_accessor<uint32_t, 1> failed(1, h);
+      sycl::local_accessor<uint32_t, 1> hist(max_buckets, h);
+      sycl::local_accessor<uint32_t, 1> cursor(max_buckets, h);
+      sycl::local_accessor<uint32_t, 1> bkeys(bw, h);
+      sycl::local_accessor<uint32_t, 1> bcounts(bw, h);
       h.parallel_for(sycl::nd_range<1>{groups * wg_size, wg_size}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
         auto g = it.get_group();
         uint32_t* k = gkeys + it.get_group_linear_id() * cap;
         uint32_t* c = gcounts + it.get_group_linear_id() * cap;
-        for (uint32_t i = it.get_local_linear_id(); i < try_slots; i += wg_size) { lwords[i] = empty_key; }
+        uint32_t* buf = gbuf + it.get_group_linear_id() * (cap / 2);
+        for (uint32_t i = it.get_local_linear_id(); i < lw; i += wg_size) { lwords[i] = empty_key; }
+        for (uint32_t i = it.get_local_linear_id(); i < bw; i += wg_size) {
+          bkeys[i] = empty_key;
+          bcounts[i] = 0;
+        }
         sycl::group_barrier(g);
         for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()); i < n3; i += static_cast<uint32_t>(it.get_group_range(0))) {
           const uint32_t f = l3[i];
           const Plan plan = teamPlan(g, args, f);
+          if (partition) {
+            const PartitionScratch ls{&hist[0], &cursor[0], nullptr, nullptr, &bkeys[0], &bcounts[0], &prefix[0], &starts[0]};
+            partitionCount(g, args, f, plan, buf, nullptr, k, c, cap, ls);
+            continue;
+          }
           if (try_local && tryLocal(g, args, f, plan, try_slots, &lwords[0], &failed[0], &prefix[0], &starts[0])) { continue; }
           const uint32_t table = sycl::min(cap, nextPow2(2u * static_cast<uint32_t>(plan.work)));
           processHyperedge<sycl::memory_scope::device, sycl::access::address_space::global_space>(
@@ -754,44 +947,99 @@ sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t 
     last.wait_and_throw();
     sygraph::Profiler::addEvent(last, "overlap_global");
   }
-  // 6. dense tier: per work-group, one counter per hyperedge in global memory and the list of counters touched
+  // 6. pooled tier: partitioned counting with buffers sized to each hyperedge, taken from two pools in batches
   const size_t m = H.getHyperedgeCount();
-  if (n4 > 0 || n5 > 0) { ws.ensureDense(std::min<size_t>(std::max<size_t>(n4, 1), std::min<size_t>(cu * 4, ws.denseGroupsFit()))); }
   if (n4 > 0) {
-    const size_t groups = std::min<size_t>(n4, std::min<size_t>(cu * 4, ws.denseGroupsFit()));
-    uint32_t* dense = ws.dense();
+    const size_t groups = std::min<size_t>(n4, cu * 8);
+    ws.ensureTables(groups);
+    ws.ensurePool(0, n4);
+    uint64_t* aux = ws.aux();
     const uint32_t* l4 = lists[4];
-    last = q.submit([&](sycl::handler& h) {
-      sycl::local_accessor<uint32_t, 1> prefix(dense_wg, h);
-      sycl::local_accessor<uint32_t, 1> starts(dense_wg, h);
-      sycl::local_accessor<uint32_t, 1> ntouched(1, h);
-      h.parallel_for(sycl::nd_range<1>{groups * dense_wg, dense_wg}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
-        auto g = it.get_group();
-        const uint32_t lid = static_cast<uint32_t>(it.get_local_linear_id());
-        uint32_t* cnt = dense + it.get_group_linear_id() * 2 * m;
-        uint32_t* touched = cnt + m;
-        uint32_t* nt = &ntouched[0];
-        for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()); i < n4; i += static_cast<uint32_t>(it.get_group_range(0))) {
-          const uint32_t f = l4[i];
-          const Plan plan = teamPlan(g, args, f);
-          if (lid == 0) { *nt = 0; }
-          sycl::group_barrier(g);
-          walk(g, args, f, plan, 0, 1, &prefix[0], &starts[0], [&](uint32_t e) {
-            denseAdd<sycl::memory_scope::work_group, sycl::access::address_space::local_space>(cnt, touched, nt, e);
-          });
-          const uint32_t n = *nt;
-          for (uint32_t j = lid; j < n; j += dense_wg) {
-            const uint32_t e = touched[j];
-            report(args, f, plan, e, cnt[e]);
-            cnt[e] = 0;
+    // the work of each hyperedge gives its buffer size
+    q.parallel_for(sycl::nd_range<1>{groups * wg_size, wg_size}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
+       for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()); i < n4; i += static_cast<uint32_t>(it.get_group_range(0))) {
+         const Plan plan = teamPlan(it.get_group(), args, l4[i]);
+         if (it.get_local_linear_id() == 0) { aux[i] = plan.work; }
+       }
+     }).wait_and_throw();
+    std::vector<uint64_t> offsets(n4);
+    std::vector<uint32_t> ids(n4);
+    q.copy(aux, offsets.data(), n4).wait();
+    q.copy(lists[4], ids.data(), n4).wait();
+    {
+      // heaviest first, so a batch does not end waiting on one large hyperedge started last
+      std::vector<uint32_t> order(n4);
+      for (uint32_t i = 0; i < n4; ++i) { order[i] = i; }
+      std::sort(order.begin(), order.end(), [&](uint32_t x, uint32_t y) { return offsets[x] > offsets[y]; });
+      std::vector<uint64_t> w(n4);
+      std::vector<uint32_t> f(n4);
+      for (uint32_t i = 0; i < n4; ++i) {
+        w[i] = offsets[order[i]];
+        f[i] = ids[order[i]];
+      }
+      offsets.swap(w);
+      q.copy(f.data(), lists[4], n4).wait();
+    }
+    uint64_t total = 0;
+    for (auto w : offsets) { total += w; }
+    const uint64_t budget = std::max<uint64_t>(ws.poolBudget(), lim4);
+    ws.ensurePool(static_cast<size_t>(std::min<uint64_t>(total, budget)), n4);
+    // batches whose buffers fit the pools; offsets are relative to the batch
+    std::vector<std::pair<uint32_t, uint32_t>> batches;
+    uint64_t used = 0;
+    uint32_t first = 0;
+    for (uint32_t i = 0; i < n4; ++i) {
+      const uint64_t w = offsets[i];
+      if (used + w > budget) {
+        batches.emplace_back(first, i);
+        first = i;
+        used = 0;
+      }
+      offsets[i] = used;
+      used += w;
+    }
+    batches.emplace_back(first, n4);
+    aux = ws.aux();
+    q.copy(offsets.data(), aux, n4).wait();
+    const uint32_t cap = cfg.global_table_slots;
+    uint32_t* gkeys = ws.keys();
+    uint32_t* gcounts = ws.counts();
+    uint32_t* pool = ws.pool();
+    uint32_t* pool2 = ws.pool2();
+    for (const auto& [i0, i1] : batches) {
+      const size_t bgroups = std::min<size_t>(i1 - i0, groups);
+      last = q.submit([&](sycl::handler& h) {
+        sycl::local_accessor<uint32_t, 1> prefix(wg_size, h);
+        sycl::local_accessor<uint32_t, 1> starts(wg_size, h);
+        sycl::local_accessor<uint32_t, 1> hist(max_buckets, h);
+        sycl::local_accessor<uint32_t, 1> cursor(max_buckets, h);
+        sycl::local_accessor<uint32_t, 1> hist2(max_buckets, h);
+        sycl::local_accessor<uint32_t, 1> cursor2(max_buckets, h);
+        sycl::local_accessor<uint32_t, 1> bkeys(bucket_slots, h);
+        sycl::local_accessor<uint32_t, 1> bcounts(bucket_slots, h);
+        const uint32_t b0 = i0, b1 = i1;
+        h.parallel_for(sycl::nd_range<1>{bgroups * wg_size, wg_size}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
+          auto g = it.get_group();
+          for (uint32_t i = it.get_local_linear_id(); i < bucket_slots; i += wg_size) {
+            bkeys[i] = empty_key;
+            bcounts[i] = 0;
           }
           sycl::group_barrier(g);
-        }
+          uint32_t* k = gkeys + it.get_group_linear_id() * cap;
+          uint32_t* c = gcounts + it.get_group_linear_id() * cap;
+          const PartitionScratch ls{&hist[0], &cursor[0], &hist2[0], &cursor2[0], &bkeys[0], &bcounts[0], &prefix[0], &starts[0]};
+          for (uint32_t i = b0 + static_cast<uint32_t>(it.get_group_linear_id()); i < b1; i += static_cast<uint32_t>(it.get_group_range(0))) {
+            const uint32_t f = l4[i];
+            const Plan plan = teamPlan(g, args, f);
+            partitionCount(g, args, f, plan, pool + aux[i], pool2 + aux[i], k, c, cap, ls);
+          }
+        });
       });
-    });
-    last.wait_and_throw();
-    sygraph::Profiler::addEvent(last, "overlap_dense");
+      last.wait_and_throw();
+      sygraph::Profiler::addEvent(last, "overlap_pooled");
+    }
   }
+  if (n5 > 0) { ws.ensureDense(1); }
   // 7. device tier: each hyperedge in turn by every work-group, splitting its vertices, into the first dense array
   if (n5 > 0) {
     std::vector<uint32_t> huge(n5);
