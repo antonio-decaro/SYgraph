@@ -24,6 +24,6 @@ SYgraph's `s_line` is built with the examples (`-DSYGRAPH_BUILD_EXAMPLES=ON`).
 DATA=/path/to/hgr/files OUT=s_overlap.csv benchmark/s_overlap/run.sh
 ```
 
-Inputs are hMETIS `.hgr` files. Every tool prints the median of its repetitions, timed around the algorithm only:
+Inputs are hMETIS `.hgr` files or SYgraph binary incidence files (`.bin`, uint32 offsets and indices). Every tool prints the median of its repetitions, timed around the algorithm only:
 the hypergraph is already in memory (on the GPU for SYgraph and SpGEMM). SYgraph's `build` includes the copy of
 the edge list to the host. `s_line -c` validates a run against a host implementation.

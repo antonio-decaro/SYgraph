@@ -129,8 +129,17 @@ int main() {
   }
   auto H = sygraph::graph::build::fromIncidence<space::shared>(q, sygraph::formats::fromPins<float, uint, uint>(n, m, pins));
 
-  // default tiers; everything in the work-group tier; everything in the global tier with tiny tables (many passes)
-  const std::vector<overlap::Config> configs{{}, {0, 0, 2048, 1u << 18}, {0, 512, 0, 1u << 18}, {0, 0, 0, 128}};
+  // default tiers; everything in the work-group tier; small sub-group tier; everything in the global hash tier;
+  // everything in the dense tier; everything in the device tier; dense and device tiers mixed
+  const std::vector<overlap::Config> configs{{},
+                                             {0, 0, 2048, 1u << 18},
+                                             {0, 512, 0, 1u << 18},
+                                             {0, 0, 0, 128},
+                                             {0, 0, 0, 2, 1ull << 40},
+                                             {0, 0, 0, 2, 2},
+                                             {0, 0, 0, 2, 600},
+                                             {0, 0, 0, 2, 600, 0.25f, 50},
+                                             {96, 480, 2048, 1u << 18, 1ull << 24, 0.25f, 50}};
   for (uint32_t s : {1u, 2u, 3u}) {
     const Pairs ref = cpuOverlaps(edges, n, s);
     Pairs upper_ref;

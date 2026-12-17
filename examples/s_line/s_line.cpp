@@ -112,21 +112,8 @@ int main(int argc, char** argv) {
     const bool last = r == reps - 1;
     auto t0 = std::chrono::steady_clock::now();
     if (algo == "count") {
-      auto* cnt = sycl::malloc_shared<unsigned long long>(1, q);
-      *cnt = 0;
-      sygraph::operators::overlap::hyperedges(
-          H,
-          s,
-          [=](uint32_t, uint32_t, uint32_t) {
-            sycl::atomic_ref<unsigned long long, sycl::memory_order::relaxed, sycl::memory_scope::device>(*cnt).fetch_add(1ull);
-            return false;
-          },
-          sygraph::operators::overlap::pairs::upper,
-          ws)
-          .waitAndThrow();
+      result = sygraph::algorithms::countSLineEdges(H, s, ws);
       times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-      result = *cnt;
-      sycl::free(cnt, q);
       if (last) {
         std::cout << "s-line edges: " << result << std::endl;
         if (check) {

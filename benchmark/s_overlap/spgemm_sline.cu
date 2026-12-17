@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "usage: %s file.hgr s [reps]\n", argv[0]);
     return 1;
   }
-  const Incidence h = readHgr(argv[1]);
+  const Incidence h = readInput(argv[1]);
   const float s = std::stof(argv[2]);
   const int reps = argc > 3 ? std::stoi(argv[3]) : 3;
   const int n = h.n, m = h.m, nnz = static_cast<int>(h.eidx.size());

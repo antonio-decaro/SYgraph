@@ -174,6 +174,35 @@ private:
 };
 
 /**
+ * @brief Number of s-line edges (pairs f < e with |f ∩ e| >= s), counted without storing them.
+ *
+ * The count is spread over 1024 counters, picked by the pair, so the reports do not all hit one atomic.
+ */
+template<typename HypergraphT>
+uint64_t countSLineEdges(HypergraphT& H, uint32_t s, operators::overlap::Workspace& ws) {
+  constexpr uint32_t slots = 1024;
+  auto& q = H.getQueue();
+  unsigned long long* counts = memory::detail::memoryAlloc<unsigned long long, memory::space::device>(slots, q);
+  q.fill(counts, 0ull, slots).wait();
+  operators::overlap::hyperedges(
+      H,
+      s,
+      [=](uint32_t f, uint32_t e, uint32_t) {
+        sycl::atomic_ref<unsigned long long, sycl::memory_order::relaxed, sycl::memory_scope::device>(counts[(f * 31u + e) % slots]).fetch_add(1ull);
+        return false;
+      },
+      operators::overlap::pairs::upper,
+      ws)
+      .waitAndThrow();
+  std::vector<unsigned long long> host(slots);
+  q.copy(counts, host.data(), slots).wait();
+  memory::detail::releaseUSM(counts, q);
+  uint64_t total = 0;
+  for (auto c : host) { total += c; }
+  return total;
+}
+
+/**
  * @brief The s-line graph as an edge list (f, e, overlap) with f < e, built with two passes of the s-overlap
  *        operator: one to count the edges, one to write them.
  */
@@ -181,19 +210,8 @@ template<typename HypergraphT>
 std::vector<std::tuple<uint32_t, uint32_t, uint32_t>> sLineGraph(HypergraphT& H, uint32_t s, operators::overlap::Config config = {}) {
   auto& q = H.getQueue();
   operators::overlap::Workspace ws(q, H.getHyperedgeCount(), config);
+  const size_t edges = countSLineEdges(H, s, ws);
   unsigned long long* count = memory::detail::memoryAlloc<unsigned long long, memory::space::shared>(1, q);
-  *count = 0;
-  operators::overlap::hyperedges(
-      H,
-      s,
-      [=](uint32_t, uint32_t, uint32_t) {
-        sycl::atomic_ref<unsigned long long, sycl::memory_order::relaxed, sycl::memory_scope::device>(*count).fetch_add(1ull);
-        return false;
-      },
-      operators::overlap::pairs::upper,
-      ws)
-      .waitAndThrow();
-  const size_t edges = *count;
   *count = 0;
   if (3 * edges * sizeof(uint32_t) > q.get_device().template get_info<sycl::info::device::max_mem_alloc_size>()) {
     memory::detail::releaseUSM(count, q);

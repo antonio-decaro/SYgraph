@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "usage: %s file.hgr s count|scc [reps]\n", argv[0]);
     return 1;
   }
-  const Incidence h = readHgr(argv[1]);
+  const Incidence h = readInput(argv[1]);
   const uint32_t s = std::stoul(argv[2]);
   const std::string algo = argv[3];
   const int reps = argc > 4 ? std::stoi(argv[4]) : 3;

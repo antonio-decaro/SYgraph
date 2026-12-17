@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 #include <sycl/sycl.hpp>
 
@@ -26,14 +27,17 @@ namespace operators {
  *
  * The overlap |e ∩ f| of every neighbour of `f` is counted in one pass over f's vertices and their hyperedges (an
  * E -> V -> E two-hop), in a hash table owned by the team that processes `f`. The work of `f` is
- * W(f) = sum over v in f of (deg(v) - 1), and each `f` goes to the team that fits it:
+ * W(f) = sum over v in f of (deg(v) - 1) (with `pairs::upper`, only the hyperedges after f in each sorted list are
+ * visited and counted), and each `f` goes to the team that fits it:
  * - W(f) <= `Config::tiny_max_work`: a sub-group, with a 256-slot table in local memory;
  * - W(f) <= `Config::small_max_work`: a sub-group, with a 1024-slot table in local memory;
  * - W(f) <= `Config::workgroup_max_work`: a work-group, with a 4096-slot table in local memory;
- * - larger: a work-group, with a table in global memory, split into passes over a partition of the neighbour ids when
- *   it does not fit.
+ * - W(f) <= `Config::global_table_slots` / 2: a work-group, with a hash table in global memory;
+ * - W(f) < `Config::device_min_work`: a work-group, with a dense counter per hyperedge in global memory and a list of
+ *   the counters it touched;
+ * - larger: the whole device, one hyperedge at a time, with one dense counter array.
  * Hyperedges with fewer than `s` vertices are skipped before any counting. For s > 1, prefix filtering leaves the
- * min(s - 1, 8) highest-degree vertices of f out of the count and checks them only for the candidates found (see
+ * min(s - 1, 2) highest-degree vertices of f out of the count and checks them only for the candidates found (see
  * detail::teamPlan); W(f) above is the work of the vertices left in.
  *
  * Once all of f's vertices are counted, `functor(f, e, overlap)` is called once for every `e != f` with
@@ -62,6 +66,11 @@ struct Config {
   uint32_t small_max_work = 480;          ///< largest W(f) given to a sub-group with a 1024-slot table (at most 512)
   uint32_t workgroup_max_work = 2048;     ///< largest W(f) given to a work-group with a 4096-slot table (at most 2048)
   uint32_t global_table_slots = 1u << 18; ///< slots of each work-group's global-memory table (a power of two)
+  uint64_t device_min_work = 1ull << 24;  ///< smallest W(f) processed by the whole device rather than one work-group
+  /// fraction of the device memory the dense counters of the work-group tier may take (each work-group needs 8 bytes
+  /// per hyperedge)
+  float dense_memory_fraction = 0.25f;
+  uint32_t group_classify_from = 1024; ///< hyperedges with more vertices are classified by a work-group, not one work-item
   /// prefix filtering is used on a hyperedge of the global tier when the work it removes is at least this percentage of
   /// the work left; 0 disables it
   uint32_t filter_ratio = 25;
@@ -75,13 +84,15 @@ inline constexpr uint32_t wg_size = 256;
 inline constexpr uint32_t tiny_slots = 256;
 inline constexpr uint32_t small_slots = 1024;
 inline constexpr uint32_t wg_slots = 4096;
-inline constexpr uint32_t num_tiers = 4;
+inline constexpr uint32_t dense_wg = 512; ///< work-group size of the dense and device tiers
+inline constexpr uint32_t num_tiers = 6;
+SYCL_EXTERNAL inline int tierOf(uint64_t work, uint32_t lim0, uint32_t lim1, uint32_t lim2, uint64_t lim3, uint64_t lim4) {
+  return work == 0 ? -1 : work <= lim0 ? 0 : work <= lim1 ? 1 : work <= lim2 ? 2 : work <= lim3 ? 3 : work < lim4 ? 4 : 5;
+}
 inline constexpr uint32_t max_drop = 2; ///< most vertices prefix filtering leaves out of a hyperedge
 
 /// @brief Multiplicative hash of a hyperedge id.
 SYCL_EXTERNAL inline uint32_t hashKey(uint32_t k) { return k * 2654435761u; }
-/// @brief A second, independent hash, used to split the neighbours into passes.
-SYCL_EXTERNAL inline uint32_t passKey(uint32_t k) { return (k ^ (k >> 16)) * 0x45d9f3bu; }
 
 SYCL_EXTERNAL inline uint32_t nextPow2(uint32_t x) {
   uint32_t p = 1;
@@ -114,6 +125,32 @@ SYCL_EXTERNAL inline bool tableAdd(uint32_t* keys, uint32_t* counts, uint32_t ca
   return false;
 }
 
+/// @brief The part of vertex v's sorted hyperedge list a walk from f visits: all of it, or with `upper` only the
+///        hyperedges after f (found by binary search), which halves the work of the e > f pairs.
+struct PinRange {
+  uint32_t start; ///< offset of the first hyperedge visited
+  uint32_t len;   ///< how many are visited
+  uint32_t work;  ///< how many of them are not f
+};
+
+template<typename DevH>
+SYCL_EXTERNAL inline PinRange pinRange(const DevH& vdev, uint32_t v, uint32_t f, bool upper) {
+  const uint32_t begin = static_cast<uint32_t>(vdev.getFirstEdge(v));
+  const uint32_t deg = static_cast<uint32_t>(vdev.getDegree(v));
+  if (!upper) { return {begin, deg, deg - 1u}; }
+  const auto* adj = vdev.getColumnIndices();
+  uint32_t lo = begin, hi = begin + deg;
+  while (lo < hi) {
+    const uint32_t mid = lo + (hi - lo) / 2;
+    if (static_cast<uint32_t>(adj[mid]) <= f) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return {lo, begin + deg - lo, begin + deg - lo};
+}
+
 /// @brief Output frontier stand-in when the caller gives none.
 struct NoOutput {
   SYCL_EXTERNAL inline bool insert(uint32_t) const { return false; }
@@ -129,14 +166,14 @@ struct Args {
   uint32_t s;
   bool upper;
   uint32_t filter_ratio;
-  uint32_t filter_from;  ///< smallest W(f) prefix filtering is considered for
+  uint64_t filter_from;  ///< smallest W(f) prefix filtering is considered for
   uint32_t* overflow;    ///< set when a table fills up
   const uint32_t* small; ///< bitmap of the hyperedges with fewer than s vertices (s > 1 only)
 };
 
 /// @brief Vertices of f left out of the count by prefix filtering, and the work of the rest.
 struct Plan {
-  uint32_t work = 0;               ///< sum of deg(v) - 1 over the vertices of f that are counted
+  uint64_t work = 0;               ///< two-hop work of the vertices of f that are counted (see pinRange)
   uint32_t d = 0;                  ///< how many vertices are left out
   uint32_t dropped[max_drop] = {}; ///< their positions in f
 };
@@ -148,12 +185,12 @@ SYCL_EXTERNAL inline uint32_t numDropped(uint32_t s, uint32_t fsize) {
 }
 
 /// @brief Whether leaving vertices out pays: checking a candidate costs a binary search, counting a pin one table update.
-SYCL_EXTERNAL inline bool worthFiltering(uint32_t ratio, uint32_t from, uint32_t total, uint32_t kept) {
-  return ratio > 0 && total >= from && 100ull * static_cast<uint64_t>(total - kept) >= static_cast<uint64_t>(ratio) * kept;
+SYCL_EXTERNAL inline bool worthFiltering(uint32_t ratio, uint64_t from, uint64_t total, uint64_t kept) {
+  return ratio > 0 && total >= from && 100ull * (total - kept) >= static_cast<uint64_t>(ratio) * kept;
 }
 
 /**
- * @brief Prefix filtering: picks the `min(s - 1, max_drop)` vertices of f with the highest degree and computes the work
+ * @brief Prefix filtering: picks the `min(s - 1, max_drop)` vertices of f with the most work and computes the work
  *        W'(f) of the others, over the team.
  *
  * A hyperedge e that shares at least s vertices with f shares at least one with any s - 1 vertices removed from f, so
@@ -168,9 +205,9 @@ SYCL_EXTERNAL inline Plan teamPlan(const Team& team, const A& a, uint32_t f) {
   const uint32_t fsize = static_cast<uint32_t>(a.hyperedges.getDegree(f));
   const auto* pins = a.hyperedges.getColumnIndices();
   Plan plan;
-  uint32_t work = 0;
-  for (uint32_t j = lid; j < fsize; j += tsize) { work += static_cast<uint32_t>(a.vertices.getDegree(pins[b + j])) - 1u; }
-  const uint32_t total = sycl::reduce_over_group(team, work, sycl::plus<uint32_t>());
+  uint64_t work = 0;
+  for (uint32_t j = lid; j < fsize; j += tsize) { work += pinRange(a.vertices, pins[b + j], f, a.upper).work; }
+  const uint64_t total = sycl::reduce_over_group(team, work, sycl::plus<uint64_t>());
   plan.work = total;
   plan.d = a.filter_ratio > 0 && total >= a.filter_from ? numDropped(a.s, fsize) : 0;
   for (uint32_t r = 0; r < plan.d; ++r) {
@@ -179,12 +216,12 @@ SYCL_EXTERNAL inline Plan teamPlan(const Team& team, const A& a, uint32_t f) {
       bool taken = false;
       for (uint32_t q = 0; q < r; ++q) { taken |= plan.dropped[q] == j; }
       if (taken) { continue; }
-      const uint64_t deg = static_cast<uint64_t>(a.vertices.getDegree(pins[b + j]));
-      best = sycl::max(best, (deg << 32) | static_cast<uint64_t>(~j));
+      const uint64_t w = pinRange(a.vertices, pins[b + j], f, a.upper).work;
+      best = sycl::max(best, (w << 32) | static_cast<uint64_t>(~j));
     }
     best = sycl::reduce_over_group(team, best, sycl::maximum<uint64_t>());
     plan.dropped[r] = ~static_cast<uint32_t>(best);
-    plan.work -= static_cast<uint32_t>(best >> 32) - 1u;
+    plan.work -= best >> 32;
   }
   if (!worthFiltering(a.filter_ratio, a.filter_from, total, plan.work)) {
     plan.d = 0;
@@ -211,88 +248,108 @@ SYCL_EXTERNAL inline bool contains(const A& a, uint32_t e, uint32_t v) {
 }
 
 /**
- * @brief Counts and reports the s-neighbours of one hyperedge `f` with one team (a sub-group or a work-group).
+ * @brief Walks the two-hop neighbours of one hyperedge `f` with one team (a sub-group or a work-group) and passes each
+ *        e to `sink(e)`, once per vertex f and e share (the vertices prefix filtering left out are skipped).
  *
  * The team walks f's vertices in chunks of its size: each member loads one vertex's degree, a scan over the team gives
  * the chunk's work, and every member then takes neighbour slots in turn (a binary search in the scanned degrees finds
- * the vertex), so a vertex of high degree is shared by the whole team.
+ * the vertex), so a vertex of high degree is shared by the whole team. The team takes chunks `chunk0`,
+ * `chunk0 + step`, ..., so several teams can split one hyperedge.
  *
- * `prefix` and `starts` hold `team size` entries of local memory; `keys` and `counts` hold the table.
+ * `prefix` and `starts` hold `team size` entries of local memory.
  */
-template<sycl::memory_scope Scope, sycl::access::address_space Space, typename Team, typename A>
-SYCL_EXTERNAL inline void processHyperedge(const Team& team,
-                                           const A& a,
-                                           uint32_t f,
-                                           const Plan& plan,
-                                           uint32_t cap,
-                                           uint32_t passes,
-                                           uint32_t* keys,
-                                           uint32_t* counts,
-                                           uint32_t* prefix,
-                                           uint32_t* starts) {
+template<typename Team, typename A, typename Sink>
+SYCL_EXTERNAL inline void walk(const Team& team,
+                               const A& a,
+                               uint32_t f,
+                               const Plan& plan,
+                               uint32_t chunk0,
+                               uint32_t step,
+                               uint32_t* prefix,
+                               uint32_t* starts,
+                               const Sink& sink) {
   const uint32_t lid = static_cast<uint32_t>(team.get_local_linear_id());
   const uint32_t tsize = static_cast<uint32_t>(team.get_local_linear_range());
   const auto fbegin = a.hyperedges.getFirstEdge(f);
   const uint32_t fsize = static_cast<uint32_t>(a.hyperedges.getDegree(f));
   const auto* fpins = a.hyperedges.getColumnIndices();
   const auto* vadj = a.vertices.getColumnIndices();
-
-  for (uint32_t pass = 0; pass < passes; ++pass) {
-    // count
-    for (uint32_t base = 0; base < fsize; base += tsize) {
-      uint32_t deg = 0;
-      uint32_t start = 0;
-      if (base + lid < fsize) {
-        const uint32_t pos = base + lid;
-        bool left_out = false;
-        for (uint32_t q = 0; q < plan.d; ++q) { left_out |= plan.dropped[q] == pos; }
-        if (!left_out) {
-          const uint32_t v = fpins[fbegin + pos];
-          deg = static_cast<uint32_t>(a.vertices.getDegree(v));
-          start = static_cast<uint32_t>(a.vertices.getFirstEdge(v));
-        }
+  for (uint64_t base = static_cast<uint64_t>(chunk0) * tsize; base < fsize; base += static_cast<uint64_t>(step) * tsize) {
+    uint32_t deg = 0;
+    uint32_t start = 0;
+    if (base + lid < fsize) {
+      const uint32_t pos = static_cast<uint32_t>(base) + lid;
+      bool left_out = false;
+      for (uint32_t q = 0; q < plan.d; ++q) { left_out |= plan.dropped[q] == pos; }
+      if (!left_out) {
+        const PinRange r = pinRange(a.vertices, static_cast<uint32_t>(fpins[fbegin + pos]), f, a.upper);
+        deg = r.len;
+        start = r.start;
       }
-      const uint32_t incl = sycl::inclusive_scan_over_group(team, deg, sycl::plus<uint32_t>());
-      const uint32_t total = sycl::group_broadcast(team, incl, tsize - 1);
-      prefix[lid] = incl;
-      starts[lid] = start;
-      sycl::group_barrier(team);
-      for (uint32_t w = lid; w < total; w += tsize) {
-        // first member whose inclusive prefix exceeds w
-        uint32_t lo = 0, hi = tsize - 1;
-        while (lo < hi) {
-          const uint32_t mid = (lo + hi) / 2;
-          if (prefix[mid] > w) {
-            hi = mid;
-          } else {
-            lo = mid + 1;
-          }
-        }
-        const uint32_t before = lo == 0 ? 0 : prefix[lo - 1];
-        const uint32_t e = vadj[starts[lo] + (w - before)];
-        if (e == f || (a.upper && e < f)) { continue; }
-        if (a.s > 1 && ((a.small[e / 32] >> (e % 32)) & 1u)) { continue; }
-        if (passes > 1 && passKey(e) % passes != pass) { continue; }
-        if (!tableAdd<Scope, Space>(keys, counts, cap, e)) {
-          sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device>(*a.overflow).store(1u);
-        }
-      }
-      sycl::group_barrier(team);
     }
-    // report, then empty the table for the next pass or hyperedge
-    for (uint32_t slot = lid; slot < cap; slot += tsize) {
-      const uint32_t e = keys[slot];
-      if (e != empty_key) {
-        uint32_t c = counts[slot];
-        if (c + plan.d >= a.s) {
-          for (uint32_t q = 0; q < plan.d; ++q) { c += contains(a, e, static_cast<uint32_t>(fpins[fbegin + plan.dropped[q]])) ? 1u : 0u; }
-          if (c >= a.s && a.functor(f, e, c)) { a.out.insert(e); }
+    const uint32_t incl = sycl::inclusive_scan_over_group(team, deg, sycl::plus<uint32_t>());
+    const uint32_t total = sycl::group_broadcast(team, incl, tsize - 1);
+    prefix[lid] = incl;
+    starts[lid] = start;
+    sycl::group_barrier(team);
+    for (uint32_t w = lid; w < total; w += tsize) {
+      // first member whose inclusive prefix exceeds w
+      uint32_t lo = 0, hi = tsize - 1;
+      while (lo < hi) {
+        const uint32_t mid = (lo + hi) / 2;
+        if (prefix[mid] > w) {
+          hi = mid;
+        } else {
+          lo = mid + 1;
         }
-        keys[slot] = empty_key;
-        counts[slot] = 0;
       }
+      const uint32_t before = lo == 0 ? 0 : prefix[lo - 1];
+      const uint32_t e = vadj[starts[lo] + (w - before)];
+      if (e == f || (a.upper && e < f)) { continue; }
+      if (a.s > 1 && ((a.small[e / 32] >> (e % 32)) & 1u)) { continue; }
+      sink(e);
     }
     sycl::group_barrier(team);
+  }
+}
+
+/// @brief Adds the left-out vertices that `e` contains to its count `c`, and reports (f, e, c) when c >= s.
+template<typename A>
+SYCL_EXTERNAL inline void report(const A& a, uint32_t f, const Plan& plan, uint32_t e, uint32_t c) {
+  if (c + plan.d < a.s) { return; }
+  const auto fbegin = a.hyperedges.getFirstEdge(f);
+  const auto* fpins = a.hyperedges.getColumnIndices();
+  for (uint32_t q = 0; q < plan.d; ++q) { c += contains(a, e, static_cast<uint32_t>(fpins[fbegin + plan.dropped[q]])) ? 1u : 0u; }
+  if (c >= a.s && a.functor(f, e, c)) { a.out.insert(e); }
+}
+
+/// @brief Counts the s-neighbours of `f` in a `cap`-slot hash table owned by the team, reports them and empties it.
+template<sycl::memory_scope Scope, sycl::access::address_space Space, typename Team, typename A>
+SYCL_EXTERNAL inline void processHyperedge(
+    const Team& team, const A& a, uint32_t f, const Plan& plan, uint32_t cap, uint32_t* keys, uint32_t* counts, uint32_t* prefix, uint32_t* starts) {
+  const uint32_t lid = static_cast<uint32_t>(team.get_local_linear_id());
+  const uint32_t tsize = static_cast<uint32_t>(team.get_local_linear_range());
+  walk(team, a, f, plan, 0, 1, prefix, starts, [&](uint32_t e) {
+    if (!tableAdd<Scope, Space>(keys, counts, cap, e)) {
+      sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device>(*a.overflow).store(1u);
+    }
+  });
+  for (uint32_t slot = lid; slot < cap; slot += tsize) {
+    const uint32_t e = keys[slot];
+    if (e != empty_key) {
+      report(a, f, plan, e, counts[slot]);
+      keys[slot] = empty_key;
+      counts[slot] = 0;
+    }
+  }
+  sycl::group_barrier(team);
+}
+
+/// @brief Dense counting: adds one to `counts[e]`, and appends e to `touched` the first time.
+template<sycl::memory_scope CounterScope, sycl::access::address_space CounterSpace>
+SYCL_EXTERNAL inline void denseAdd(uint32_t* counts, uint32_t* touched, uint32_t* ntouched, uint32_t e) {
+  if (sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device>(counts[e]).fetch_add(1u) == 0) {
+    touched[sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, CounterScope, CounterSpace>(*ntouched).fetch_add(1u)] = e;
   }
 }
 
@@ -310,7 +367,7 @@ public:
     if ((_config.global_table_slots & (_config.global_table_slots - 1)) != 0) {
       throw std::invalid_argument("overlap::Config::global_table_slots must be a power of two");
     }
-    _lists = memory::detail::memoryAlloc<uint32_t, memory::space::device>(detail::num_tiers * std::max<size_t>(_m, 1), _q);
+    _lists = memory::detail::memoryAlloc<uint32_t, memory::space::device>((detail::num_tiers + 1) * std::max<size_t>(_m, 1), _q);
     _counters = memory::detail::memoryAlloc<uint32_t, memory::space::shared>(num_counters, _q);
     _small = memory::detail::memoryAlloc<uint32_t, memory::space::device>(smallWords(), _q);
     _q.fill(_counters, 0u, num_counters).wait();
@@ -323,13 +380,16 @@ public:
     memory::detail::releaseUSM(_small, _q);
     memory::detail::releaseUSM(_keys, _q);
     memory::detail::releaseUSM(_counts, _q);
+    memory::detail::releaseUSM(_dense, _q);
+    memory::detail::releaseUSM(_plan, _q);
   }
 
   const Config& config() const { return _config; }
   sycl::queue& queue() const { return _q; }
   uint32_t* list(int tier) const { return _lists + tier * std::max<size_t>(_m, 1); }
-  /// counters[0..3]: list sizes, [4]: largest W(f) in the global tier, [5]: overflow flag
-  static constexpr size_t num_counters = 6;
+  /// counters[0..5]: list sizes, [6]: overflow flag, [7]: touched counters of the device tier, [8]: hyperedges left
+  /// to the second classification pass (list(num_tiers))
+  static constexpr size_t num_counters = 9;
   uint32_t* counters() const { return _counters; }
   /// one bit per hyperedge: set when it has fewer than s vertices, so it is never an s-neighbour
   uint32_t* small() const { return _small; }
@@ -353,6 +413,28 @@ public:
   uint32_t* keys() const { return _keys; }
   uint32_t* counts() const { return _counts; }
 
+  /// @brief Work-groups the dense counters may serve within `Config::dense_memory_fraction` of the device memory.
+  size_t denseGroupsFit() const {
+    const double budget
+        = static_cast<double>(_q.get_device().template get_info<sycl::info::device::global_mem_size>()) * _config.dense_memory_fraction;
+    return std::max<size_t>(1, static_cast<size_t>(budget / (8.0 * static_cast<double>(std::max<size_t>(_m, 1)))));
+  }
+  /// @brief Dense counters (zeroed) and touched lists for `groups` work-groups: group g uses dense() + 2 g m.
+  void ensureDense(size_t groups) {
+    if (groups <= _dense_groups) { return; }
+    memory::detail::releaseUSM(_dense, _q);
+    const size_t words = groups * 2 * std::max<size_t>(_m, 1);
+    _dense = memory::detail::memoryAlloc<uint32_t, memory::space::device>(words, _q);
+    _q.fill(_dense, 0u, words).wait();
+    _dense_groups = groups;
+  }
+  uint32_t* dense() const { return _dense; }
+  /// @brief Device memory for one prefix-filtering plan, shared by the kernels of the device tier.
+  void* plan(size_t bytes) {
+    if (!_plan) { _plan = memory::detail::memoryAlloc<uint64_t, memory::space::device>((bytes + 7) / 8, _q); }
+    return _plan;
+  }
+
 private:
   sycl::queue& _q;
   Config _config;
@@ -364,6 +446,9 @@ private:
   uint32_t* _keys = nullptr;
   uint32_t* _counts = nullptr;
   size_t _table_groups = 0;
+  uint32_t* _dense = nullptr;
+  size_t _dense_groups = 0;
+  uint64_t* _plan = nullptr;
 };
 
 namespace detail {
@@ -392,9 +477,9 @@ sycl::event launchSubgroupTier(sycl::queue& q, const A& args, const uint32_t* li
       for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()) * sgs + sgid; i < n; i += nsg) {
         const uint32_t f = list[i];
         const Plan plan = teamPlan(sg, args, f);
-        const uint32_t table = sycl::min(Slots, nextPow2(2u * plan.work));
+        const uint32_t table = sycl::min(Slots, nextPow2(2u * static_cast<uint32_t>(plan.work)));
         processHyperedge<sycl::memory_scope::sub_group, sycl::access::address_space::local_space>(
-            sg, args, f, plan, table, 1, k, c, &prefix[sgid * sg_size], &starts[sgid * sg_size]);
+            sg, args, f, plan, table, k, c, &prefix[sgid * sg_size], &starts[sgid * sg_size]);
       }
     });
   });
@@ -408,7 +493,7 @@ sycl::event launchSubgroupTier(sycl::queue& q, const A& args, const uint32_t* li
  */
 /// @brief Prefix filtering is considered only for the global tier, where a table update is costly enough to repay the
 ///        binary searches of the check; in the local-memory tiers it loses.
-inline uint32_t filterFrom(const Config& cfg) { return std::min(cfg.workgroup_max_work, wg_slots / 2) + 1; }
+inline uint64_t filterFrom(const Config& cfg) { return std::min(cfg.workgroup_max_work, wg_slots / 2) + 1; }
 
 template<typename HypergraphT, typename GetT, typename OutDev, typename LambdaT>
 sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t s, LambdaT functor, pairs which, Workspace& ws) {
@@ -427,11 +512,11 @@ sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t 
          which == pairs::upper,
          cfg.filter_ratio,
          filterFrom(cfg),
-         counters + 5,
+         counters + 6,
          ws.small()};
 
   const size_t cu = sygraph::detail::device::getNumComputeUnits(q);
-  uint32_t* lists[num_tiers] = {ws.list(0), ws.list(1), ws.list(2), ws.list(3)};
+  uint32_t* lists[num_tiers] = {ws.list(0), ws.list(1), ws.list(2), ws.list(3), ws.list(4), ws.list(5)};
 
   // 0. the bitmap of hyperedges too small to be s-neighbours, built once per workspace and s (H does not change)
   if (s > 1 && ws.smallFor() != s) {
@@ -450,37 +535,48 @@ sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t 
     ws.smallFor() = s;
   }
 
-  // 1. classification: one work-item per hyperedge, appends aggregated per sub-group
+  // 1. classification: one work-item per hyperedge, appends aggregated per sub-group; hyperedges of more than
+  //    `deferred_from` vertices are left to a second pass with one work-group each
+  const uint32_t lim0 = std::min(cfg.tiny_max_work, tiny_slots / 2), lim1 = std::min(cfg.small_max_work, small_slots / 2),
+                 lim2 = std::min(cfg.workgroup_max_work, wg_slots / 2);
+  const uint64_t lim3 = cfg.global_table_slots / 2;
+  const uint64_t lim4 = std::max<uint64_t>(cfg.device_min_work, lim3 + 1);
+  uint32_t* deferred = ws.list(num_tiers);
+  const uint32_t deferred_from = cfg.group_classify_from;
   {
     const auto hdev = args.hyperedges;
     const auto vdev = args.vertices;
-    const uint32_t limits[num_tiers - 1] = {
-        std::min(cfg.tiny_max_work, tiny_slots / 2), std::min(cfg.small_max_work, small_slots / 2), std::min(cfg.workgroup_max_work, wg_slots / 2)};
-    const uint32_t lim0 = limits[0], lim1 = limits[1], lim2 = limits[2];
     const uint32_t ratio = cfg.filter_ratio;
+    const bool upper = args.upper;
     const uint32_t from = args.filter_from;
     uint32_t* l0 = lists[0];
     uint32_t* l1 = lists[1];
     uint32_t* l2 = lists[2];
     uint32_t* l3 = lists[3];
+    uint32_t* l4 = lists[4];
+    uint32_t* l5 = lists[5];
+    uint32_t* l6 = deferred;
     const size_t global = ((count + wg_size - 1) / wg_size) * wg_size;
     auto e = q.parallel_for(sycl::nd_range<1>{global, wg_size}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
       auto sg = it.get_sub_group();
       const size_t i = it.get_global_linear_id();
       int tier = -1;
-      uint32_t f = 0, work = 0;
+      uint32_t f = 0;
+      uint64_t work = 0;
       if (i < count) {
         f = static_cast<uint32_t>(get(i));
         const uint32_t fsize = static_cast<uint32_t>(hdev.getDegree(f));
-        if (fsize >= s) {
+        if (fsize > deferred_from) {
+          tier = num_tiers;
+        } else if (fsize >= s) {
           const auto* pins = hdev.getColumnIndices();
           const auto b = hdev.getFirstEdge(f);
           // W'(f): the work left after prefix filtering drops the d highest degrees (see teamPlan)
           const uint32_t d = ratio > 0 ? numDropped(s, fsize) : 0;
           uint32_t top[max_drop] = {};
           for (uint32_t k = 0; k < fsize; ++k) {
-            uint32_t deg = static_cast<uint32_t>(vdev.getDegree(pins[b + k]));
-            work += deg - 1u;
+            uint32_t deg = pinRange(vdev, static_cast<uint32_t>(pins[b + k]), f, upper).work;
+            work += deg;
             for (uint32_t q = 0; q < d; ++q) {
               if (deg > top[q]) {
                 const uint32_t t = top[q];
@@ -489,32 +585,47 @@ sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t 
               }
             }
           }
-          uint32_t kept = work;
-          for (uint32_t q = 0; q < d; ++q) { kept -= top[q] - 1u; }
+          uint64_t kept = work;
+          for (uint32_t q = 0; q < d; ++q) { kept -= top[q]; }
           if (d > 0 && worthFiltering(ratio, from, work, kept)) { work = kept; }
-          if (work > 0) { tier = work <= lim0 ? 0 : work <= lim1 ? 1 : work <= lim2 ? 2 : 3; }
+          tier = tierOf(work, lim0, lim1, lim2, lim3, lim4);
         }
       }
-      for (int t = 0; t < static_cast<int>(num_tiers); ++t) {
+      for (int t = 0; t <= static_cast<int>(num_tiers); ++t) {
         const uint32_t mine = tier == t ? 1u : 0u;
         const uint32_t off = sycl::exclusive_scan_over_group(sg, mine, sycl::plus<uint32_t>());
         const uint32_t tot = sycl::reduce_over_group(sg, mine, sycl::plus<uint32_t>());
         if (tot == 0) { continue; }
         uint32_t base = 0;
-        if (sg.leader()) { base = sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device>(counters[t]).fetch_add(tot); }
+        if (sg.leader()) {
+          base = sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device>(counters[t == num_tiers ? 8 : t]).fetch_add(tot);
+        }
         base = sycl::group_broadcast(sg, base, 0);
-        uint32_t* list = t == 0 ? l0 : t == 1 ? l1 : t == 2 ? l2 : l3;
+        uint32_t* list = t == 0 ? l0 : t == 1 ? l1 : t == 2 ? l2 : t == 3 ? l3 : t == 4 ? l4 : t == 5 ? l5 : l6;
         if (mine) { list[base + off] = f; }
-      }
-      const uint32_t wmax = sycl::reduce_over_group(sg, tier == 3 ? work : 0u, sycl::maximum<uint32_t>());
-      if (sg.leader() && wmax > 0) {
-        sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device>(counters[4]).fetch_max(wmax);
       }
     });
     e.wait_and_throw();
     sygraph::Profiler::addEvent(e, "overlap_classify");
   }
-  const uint32_t n0 = counters[0], n1 = counters[1], n2 = counters[2], n3 = counters[3];
+  if (const uint32_t nd = counters[8]; nd > 0) {
+    const size_t groups = std::min<size_t>(nd, cu * 8);
+    auto e = q.parallel_for(sycl::nd_range<1>{groups * wg_size, wg_size}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
+      auto g = it.get_group();
+      for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()); i < nd; i += static_cast<uint32_t>(it.get_group_range(0))) {
+        const uint32_t f = deferred[i];
+        const Plan plan = teamPlan(g, args, f);
+        const int tier = args.hyperedges.getDegree(f) >= s ? tierOf(plan.work, lim0, lim1, lim2, lim3, lim4) : -1;
+        if (it.get_local_linear_id() == 0 && tier >= 0) {
+          const uint32_t slot = sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device>(counters[tier]).fetch_add(1u);
+          lists[tier][slot] = f;
+        }
+      }
+    });
+    e.wait_and_throw();
+    sygraph::Profiler::addEvent(e, "overlap_classify_large");
+  }
+  const uint32_t n0 = counters[0], n1 = counters[1], n2 = counters[2], n3 = counters[3], n4 = counters[4], n5 = counters[5];
 
   // The tiers touch disjoint hyperedges, so they could run concurrently; they are serialised here for simplicity.
   sycl::event last;
@@ -549,18 +660,18 @@ sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t 
         for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()); i < n2; i += static_cast<uint32_t>(it.get_group_range(0))) {
           const uint32_t f = l2[i];
           const Plan plan = teamPlan(g, args, f);
-          const uint32_t table = sycl::min(wg_slots, nextPow2(2u * plan.work));
+          const uint32_t table = sycl::min(wg_slots, nextPow2(2u * static_cast<uint32_t>(plan.work)));
           processHyperedge<sycl::memory_scope::work_group, sycl::access::address_space::local_space>(
-              g, args, f, plan, table, 1, &keys[0], &counts[0], &prefix[0], &starts[0]);
+              g, args, f, plan, table, &keys[0], &counts[0], &prefix[0], &starts[0]);
         }
       });
     });
     last.wait_and_throw();
     sygraph::Profiler::addEvent(last, "overlap_workgroup");
   }
-  // 5. global tier: a table of `global_table_slots` in global memory per work-group, in passes when 2 W(f) exceeds it
+  // 5. global tier: a hash table of at least 2 W(f) slots in global memory per work-group
   if (n3 > 0) {
-    const size_t groups = std::min<size_t>(n3, cu * 4);
+    const size_t groups = std::min<size_t>(n3, cu * 8);
     ws.ensureTables(groups);
     const uint32_t cap = cfg.global_table_slots;
     uint32_t* gkeys = ws.keys();
@@ -576,18 +687,107 @@ sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t 
         for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()); i < n3; i += static_cast<uint32_t>(it.get_group_range(0))) {
           const uint32_t f = l3[i];
           const Plan plan = teamPlan(g, args, f);
-          const uint32_t work = plan.work;
-          const uint32_t table = sycl::min(cap, nextPow2(2u * work));
-          const uint32_t passes = (2u * work + table - 1) / table;
+          const uint32_t table = sycl::min(cap, nextPow2(2u * static_cast<uint32_t>(plan.work)));
           processHyperedge<sycl::memory_scope::device, sycl::access::address_space::global_space>(
-              g, args, f, plan, table, passes, k, c, &prefix[0], &starts[0]);
+              g, args, f, plan, table, k, c, &prefix[0], &starts[0]);
         }
       });
     });
     last.wait_and_throw();
     sygraph::Profiler::addEvent(last, "overlap_global");
   }
-  if (counters[5] != 0) { throw std::runtime_error("overlap: a hash table overflowed; raise overlap::Config::global_table_slots"); }
+  // 6. dense tier: per work-group, one counter per hyperedge in global memory and the list of counters touched
+  const size_t m = H.getHyperedgeCount();
+  if (n4 > 0 || n5 > 0) { ws.ensureDense(std::min<size_t>(std::max<size_t>(n4, 1), std::min<size_t>(cu * 4, ws.denseGroupsFit()))); }
+  if (n4 > 0) {
+    const size_t groups = std::min<size_t>(n4, std::min<size_t>(cu * 4, ws.denseGroupsFit()));
+    uint32_t* dense = ws.dense();
+    const uint32_t* l4 = lists[4];
+    last = q.submit([&](sycl::handler& h) {
+      sycl::local_accessor<uint32_t, 1> prefix(dense_wg, h);
+      sycl::local_accessor<uint32_t, 1> starts(dense_wg, h);
+      sycl::local_accessor<uint32_t, 1> ntouched(1, h);
+      h.parallel_for(sycl::nd_range<1>{groups * dense_wg, dense_wg}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
+        auto g = it.get_group();
+        const uint32_t lid = static_cast<uint32_t>(it.get_local_linear_id());
+        uint32_t* cnt = dense + it.get_group_linear_id() * 2 * m;
+        uint32_t* touched = cnt + m;
+        uint32_t* nt = &ntouched[0];
+        for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()); i < n4; i += static_cast<uint32_t>(it.get_group_range(0))) {
+          const uint32_t f = l4[i];
+          const Plan plan = teamPlan(g, args, f);
+          if (lid == 0) { *nt = 0; }
+          sycl::group_barrier(g);
+          walk(g, args, f, plan, 0, 1, &prefix[0], &starts[0], [&](uint32_t e) {
+            denseAdd<sycl::memory_scope::work_group, sycl::access::address_space::local_space>(cnt, touched, nt, e);
+          });
+          const uint32_t n = *nt;
+          for (uint32_t j = lid; j < n; j += dense_wg) {
+            const uint32_t e = touched[j];
+            report(args, f, plan, e, cnt[e]);
+            cnt[e] = 0;
+          }
+          sycl::group_barrier(g);
+        }
+      });
+    });
+    last.wait_and_throw();
+    sygraph::Profiler::addEvent(last, "overlap_dense");
+  }
+  // 7. device tier: each hyperedge in turn by every work-group, splitting its vertices, into the first dense array
+  if (n5 > 0) {
+    std::vector<uint32_t> huge(n5);
+    q.copy(lists[5], huge.data(), n5).wait();
+    const size_t groups = cu * 4;
+    uint32_t* cnt = ws.dense();
+    uint32_t* touched = cnt + m;
+    uint32_t* nt = counters + 7;
+    Plan* planbuf = static_cast<Plan*>(ws.plan(sizeof(Plan)));
+    for (const uint32_t f : huge) {
+      auto e0 = q.submit([&](sycl::handler& h) {
+        h.depends_on(last);
+        h.parallel_for(sycl::nd_range<1>{dense_wg, dense_wg}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
+          const Plan plan = teamPlan(it.get_group(), args, f);
+          if (it.get_local_linear_id() == 0) {
+            *planbuf = plan;
+            *nt = 0;
+          }
+        });
+      });
+      auto e1 = q.submit([&](sycl::handler& h) {
+        h.depends_on(e0);
+        sycl::local_accessor<uint32_t, 1> prefix(dense_wg, h);
+        sycl::local_accessor<uint32_t, 1> starts(dense_wg, h);
+        h.parallel_for(sycl::nd_range<1>{groups * dense_wg, dense_wg}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
+          const Plan plan = *planbuf;
+          walk(it.get_group(),
+               args,
+               f,
+               plan,
+               static_cast<uint32_t>(it.get_group_linear_id()),
+               static_cast<uint32_t>(it.get_group_range(0)),
+               &prefix[0],
+               &starts[0],
+               [&](uint32_t e) { denseAdd<sycl::memory_scope::device, sycl::access::address_space::global_space>(cnt, touched, nt, e); });
+        });
+      });
+      last = q.submit([&](sycl::handler& h) {
+        h.depends_on(e1);
+        h.parallel_for(sycl::nd_range<1>{groups * dense_wg, dense_wg}, [=](sycl::nd_item<1> it) {
+          const Plan plan = *planbuf;
+          const uint32_t n = *nt;
+          for (uint32_t j = static_cast<uint32_t>(it.get_global_linear_id()); j < n; j += static_cast<uint32_t>(it.get_global_range(0))) {
+            const uint32_t e = touched[j];
+            report(args, f, plan, e, cnt[e]);
+            cnt[e] = 0;
+          }
+        });
+      });
+    }
+    last.wait_and_throw();
+    sygraph::Profiler::addEvent(last, "overlap_device");
+  }
+  if (counters[6] != 0) { throw std::runtime_error("overlap: a hash table overflowed; raise overlap::Config::global_table_slots"); }
   return {last};
 }
 
