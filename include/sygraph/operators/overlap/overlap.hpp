@@ -74,6 +74,7 @@ struct Config {
   /// prefix filtering is used on a hyperedge of the global tier when the work it removes is at least this percentage of
   /// the work left; 0 disables it
   uint32_t filter_ratio = 25;
+  bool try_local = true; ///< global tier: first try a local-memory table, falling back to the global one if it fills up
 };
 
 namespace detail {
@@ -84,7 +85,8 @@ inline constexpr uint32_t wg_size = 256;
 inline constexpr uint32_t tiny_slots = 256;
 inline constexpr uint32_t small_slots = 1024;
 inline constexpr uint32_t wg_slots = 4096;
-inline constexpr uint32_t dense_wg = 512; ///< work-group size of the dense and device tiers
+inline constexpr uint32_t try_slots = 8192; ///< slots of the optimistic local table of the global tier
+inline constexpr uint32_t dense_wg = 512;   ///< work-group size of the dense and device tiers
 inline constexpr uint32_t num_tiers = 6;
 SYCL_EXTERNAL inline int tierOf(uint64_t work, uint32_t lim0, uint32_t lim1, uint32_t lim2, uint64_t lim3, uint64_t lim4) {
   return work == 0 ? -1 : work <= lim0 ? 0 : work <= lim1 ? 1 : work <= lim2 ? 2 : work <= lim3 ? 3 : work < lim4 ? 4 : 5;
@@ -103,9 +105,10 @@ SYCL_EXTERNAL inline uint32_t nextPow2(uint32_t x) {
 /// @brief Adds one to the count of `key` in an open-addressing table of `cap` slots (a power of two).
 /// @return false if the table is full.
 template<sycl::memory_scope Scope, sycl::access::address_space Space>
-SYCL_EXTERNAL inline bool tableAdd(uint32_t* keys, uint32_t* counts, uint32_t cap, uint32_t key) {
+SYCL_EXTERNAL inline bool tableAdd(uint32_t* keys, uint32_t* counts, uint32_t cap, uint32_t key, uint32_t max_probes = 0xFFFFFFFFu) {
   uint32_t i = hashKey(key) & (cap - 1);
-  for (uint32_t probe = 0; probe < cap; ++probe) {
+  const uint32_t probes = sycl::min(cap, max_probes);
+  for (uint32_t probe = 0; probe < probes; ++probe) {
     sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, Scope, Space> k(keys[i]);
     uint32_t cur = k.load();
     if (cur == empty_key) {
@@ -343,6 +346,55 @@ SYCL_EXTERNAL inline void processHyperedge(
     }
   }
   sycl::group_barrier(team);
+}
+
+/// @brief Local packed table entry: hyperedge id in the high 24 bits, count in the low 8.
+SYCL_EXTERNAL inline bool packedAdd(uint32_t* words, uint32_t cap, uint32_t e, uint32_t max_probes) {
+  using ref = sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group, sycl::access::address_space::local_space>;
+  uint32_t i = hashKey(e) & (cap - 1);
+  for (uint32_t probe = 0; probe < max_probes; ++probe) {
+    ref w(words[i]);
+    uint32_t cur = w.load();
+    if (cur == empty_key) {
+      uint32_t expected = empty_key;
+      if (w.compare_exchange_strong(expected, (e << 8) | 1u)) { return true; }
+      cur = expected;
+    }
+    if ((cur >> 8) == e) { return (w.fetch_add(1u) & 0xFFu) < 0xF0u; } // near 255 the count would spill into the key
+    i = (i + 1) & (cap - 1);
+  }
+  return false;
+}
+
+/**
+ * @brief Optimistic attempt in a local-memory table smaller than the bound 2 W(f): it often suffices, because W(f)
+ *        counts every shared vertex while the table holds distinct neighbours. Entries pack the id and an 8-bit count
+ *        in one word, doubling the slots. On a long probe or a count near 255 the attempt is abandoned and the table
+ *        emptied without reporting. Needs hyperedge ids below 2^24 - 1.
+ * @return Whether f was counted and reported.
+ */
+template<typename Team, typename A>
+SYCL_EXTERNAL inline bool tryLocal(
+    const Team& team, const A& a, uint32_t f, const Plan& plan, uint32_t cap, uint32_t* words, uint32_t* failed, uint32_t* prefix, uint32_t* starts) {
+  constexpr uint32_t max_probes = 32;
+  using flag = sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group, sycl::access::address_space::local_space>;
+  const uint32_t lid = static_cast<uint32_t>(team.get_local_linear_id());
+  const uint32_t tsize = static_cast<uint32_t>(team.get_local_linear_range());
+  if (lid == 0) { *failed = 0; }
+  sycl::group_barrier(team);
+  walk(team, a, f, plan, 0, 1, prefix, starts, [&](uint32_t e) {
+    if (flag(*failed).load() == 0 && !packedAdd(words, cap, e, max_probes)) { flag(*failed).store(1u); }
+  });
+  const bool ok = *failed == 0;
+  for (uint32_t slot = lid; slot < cap; slot += tsize) {
+    const uint32_t w = words[slot];
+    if (w != empty_key) {
+      if (ok) { report(a, f, plan, w >> 8, w & 0xFFu); }
+      words[slot] = empty_key;
+    }
+  }
+  sycl::group_barrier(team);
+  return ok;
 }
 
 /// @brief Dense counting: adds one to `counts[e]`, and appends e to `touched` the first time.
@@ -677,16 +729,22 @@ sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t 
     uint32_t* gkeys = ws.keys();
     uint32_t* gcounts = ws.counts();
     const uint32_t* l3 = lists[3];
+    const bool try_local = cfg.try_local && H.getHyperedgeCount() < (1u << 24) - 1;
     last = q.submit([&](sycl::handler& h) {
       sycl::local_accessor<uint32_t, 1> prefix(wg_size, h);
       sycl::local_accessor<uint32_t, 1> starts(wg_size, h);
+      sycl::local_accessor<uint32_t, 1> lwords(try_slots, h);
+      sycl::local_accessor<uint32_t, 1> failed(1, h);
       h.parallel_for(sycl::nd_range<1>{groups * wg_size, wg_size}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
         auto g = it.get_group();
         uint32_t* k = gkeys + it.get_group_linear_id() * cap;
         uint32_t* c = gcounts + it.get_group_linear_id() * cap;
+        for (uint32_t i = it.get_local_linear_id(); i < try_slots; i += wg_size) { lwords[i] = empty_key; }
+        sycl::group_barrier(g);
         for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()); i < n3; i += static_cast<uint32_t>(it.get_group_range(0))) {
           const uint32_t f = l3[i];
           const Plan plan = teamPlan(g, args, f);
+          if (try_local && tryLocal(g, args, f, plan, try_slots, &lwords[0], &failed[0], &prefix[0], &starts[0])) { continue; }
           const uint32_t table = sycl::min(cap, nextPow2(2u * static_cast<uint32_t>(plan.work)));
           processHyperedge<sycl::memory_scope::device, sycl::access::address_space::global_space>(
               g, args, f, plan, table, k, c, &prefix[0], &starts[0]);
