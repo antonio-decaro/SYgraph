@@ -2,7 +2,9 @@
  * Copyright (c) 2025 University of Salerno
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <algorithm>
 #include <chrono>
+#include <iomanip>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -71,6 +73,7 @@ int main(int argc, char** argv) {
   std::string direction = "push";
   float alpha = 20.0f;
   bool check = false;
+  size_t repeat = 1;
   IncidenceOptions input;
   RuntimeOptions runtime;
   CLI::App app{"SYgraph hypergraph BFS example"};
@@ -81,6 +84,7 @@ int main(int argc, char** argv) {
   app.add_option("--advance", direction, "Advance direction (push|pull|hybrid)")->check(CLI::IsMember({"push", "pull", "hybrid"}));
   app.add_option("--alpha", alpha, "Hybrid only: pull when the frontier holds more than side / alpha elements")->check(CLI::PositiveNumber);
   app.add_flag("-c,--validate", check, "Validate algorithm output against CPU implementation");
+  app.add_option("-r,--repeat", repeat, "Run the search this many times and report the median host time")->check(CLI::PositiveNumber);
   CLI11_PARSE(app, argc, argv);
   applyRuntimeOptions(runtime);
 
@@ -99,9 +103,23 @@ int main(int argc, char** argv) {
   using bfs_direction = sygraph::algorithms::bfs_direction;
   auto d = direction == "pull" ? bfs_direction::pull : direction == "hybrid" ? bfs_direction::hybrid : bfs_direction::push;
   HostTimer timer;
-  timer.start(q);
-  size_t levels = bfs.run(d, alpha);
-  timer.stop(q);
+  size_t levels = 0;
+  std::vector<double> times;
+  for (size_t r = 0; r < repeat; ++r) {
+    if (r > 0) {
+      bfs.init(source);
+      clearProfilingOutput();
+    }
+    timer.start(q);
+    levels = bfs.run(d, alpha);
+    timer.stop(q);
+    times.push_back(timer.milliseconds());
+  }
+  if (repeat > 1) {
+    std::sort(times.begin(), times.end());
+    std::cout << "Median Host Time: " << std::fixed << std::setprecision(3) << times[times.size() / 2] << " ms (min " << times.front() << ", max "
+              << times.back() << ", runs " << repeat << ")" << std::endl;
+  }
 
   auto vlevels = bfs.getVertexLevels();
   size_t reached = 0;
