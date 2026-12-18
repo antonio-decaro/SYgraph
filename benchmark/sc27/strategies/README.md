@@ -1,5 +1,8 @@
 # Four ways to process a hypergraph on the GPU (Fig. 3)
 
+Two variants of the study: BFS and PageRank (`run_strategies.sh`, kept as data) and s-connected components
+(`run_scc.sh`, the one plotted in Fig. 3, last section).
+
 The study behind Fig. 3 of the SC'27 paper ("why current approaches fall short"). It measures the time and the peak
 GPU memory of BFS and PageRank on a hypergraph processed in four ways:
 
@@ -23,7 +26,7 @@ GPU memory of BFS and PageRank on a hypergraph processed in four ways:
 - `gpu_mem.py`: runs one command and polls NVML every 20 ms; reports the peak device memory attributed to the
   command's processes (and, as a cross-check, the growth of the device's used memory).
 - `run_strategies.sh`: builds everything, expands the inputs, runs strategies x algorithms x inputs.
-- The figure itself is made by the "Fig. 3" section of `../sc27_plots.ipynb`. It shows BFS only, with the bars named by strategy (clique expansion, star expansion, sparse linear algebra, native hypergraph); the PageRank rows stay in `raw.csv`.
+- The BFS/PageRank results below are not plotted any more: Fig. 3 (section "Fig. 3" of `../sc27_plots.ipynb`) shows s-connected components, see the last section.
 - `results/v100s/`: the raw results used in the paper (`raw.csv`, `env.txt`, the expansion statistics).
 
 ## Reproduce
@@ -79,3 +82,34 @@ deduplicated count for `com-friendster` (77 GB) and `com-orkut` (402 GB); for `l
 (hyperedges of up to 11.6M pins) counting was too expensive and the projection is the upper bound sum_e |e|(|e|-1).
 Every BFS reached the same vertices as the host reference, and the PageRank `-c` checks passed on `coauth-MAG-History`,
 `coauth-DBLP` and `com-friendster`.
+
+## Fig. 3: s-connected components (`run_scc.sh`)
+
+Fig. 3 of the paper uses s-connected components of the hyperedges (two hyperedges are adjacent when they share at
+least s vertices), for s = 2 and s = 4, by the same four strategies:
+
+| Strategy | What runs on the GPU | Program |
+|----------|----------------------|---------|
+| `clique` | not expressible: the clique expansion loses which vertices formed a hyperedge. Not run, status `n/a` | - |
+| `star`   | materialise the s-line graph (two passes of the s-overlap operator: count, then write), copy it to the host, build a symmetric CSR, load it as a graph (the hypergraph is freed first) and run graph CC | `examples/s_line/s_line_cc` |
+| `spla`   | overlap matrix C = H^T H with cuSPARSE SpGEMM, entries >= s above the diagonal, GPU union-find | `spla_scc.cu` |
+| `native` | `HypergraphSCC`: the s-overlap operator feeds a lock-free union-find, no s-line graph | `examples/s_line --algo scc` |
+
+```sh
+source /opt/intel/oneapi/setvars.sh
+STRAT_HYPERGRAPHS=/data/hypergraphs benchmark/sc27/strategies/run_scc.sh
+# -> benchmark/work/sc27-strategies/results/scc-<date>-<host>/{raw.csv,env.txt,logs/}
+```
+
+- Time is everything after the input is on the GPU: building the s-line graph or the overlap matrix is part of the
+  strategy. Each run is one process under `gpu_mem.py`; 5 runs (median), 3 when the first run takes more than a
+  minute, 1 above five minutes; 20-minute timeout (`SCC_TIMEOUT`). Settings: `SCC_S` (`2 4`), `SCC_STRATEGIES`.
+- Every strategy that finishes must find the same number of components and of non-trivial components as the native
+  run (otherwise `invalid`); the first run on the two coauth inputs also runs each program's `-c` host check.
+- OOM: `s_line_cc` refuses an s-line graph larger than one device allocation and reports its edge count;
+  `spla_scc` reports the nonzeros of C when cuSPARSE got that far, otherwise the bound sum_v deg(v)^2. `projected_mb`
+  is the CSR the strategy would need (s-line graph: offsets + 2 x (index + value) per edge; C: index + value).
+- The native strategy's memory includes the s-overlap operator's partition pools, sized up to
+  `overlap::Config::pool_memory_fraction` (40%) of the device memory when the input has very large hyperedges.
+- `raw.csv` columns: `strategy,algorithm,input,run,time_ms,peak_mem_mb,status,components,nontrivial,projected_mb`,
+  with `algorithm` = `scc-s<s>`. Results used in the paper: `results/v100s-scc/`.

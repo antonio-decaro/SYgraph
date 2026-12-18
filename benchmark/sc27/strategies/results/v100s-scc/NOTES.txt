@@ -1,0 +1,1 @@
+star scc-s4 orkut-group: recorded as oom by hand. The process died with CUDA_ERROR_ILLEGAL_ADDRESS: sLineGraph's 27.5 GB edge buffer (2,293,603,065 s-line edges, counted with s_line --algo count) did not fit next to the hypergraph and the overlap pools, and memoryAlloc returns nullptr without checking. projected_mb is the s-line graph's CSR.

@@ -1,29 +1,57 @@
-algorithm,input,strategy,strategy_label,status,runs_ok,time_ms,time_ms_min,time_ms_max,peak_mem_mb,projected_mb,native_speedup,mem_vs_native,iterations,reached
-bfs,coauth-MAG-History,clique,Clique expansion,ok,5,5.826,5.804,5.841,366.0,,0.8343119003293713,1.0166666666666666,21.0,242048.0
-bfs,coauth-MAG-History,star,Star expansion,ok,5,8.592,8.574,8.702,388.0,,1.230416726335386,1.0777777777777777,42.0,799514.0
-bfs,coauth-MAG-History,spla,Sparse linear algebra,ok,5,5.16,5.135,5.174,374.0,,0.738937419447229,1.038888888888889,21.0,242048.0
-bfs,coauth-MAG-History,native,Native hypergraph,ok,5,6.983,6.946,7.038,360.0,,1.0,1.0,21.0,242048.0
-bfs,coauth-DBLP,clique,Clique expansion,ok,5,5.742,5.647,5.806,444.0,,0.5516380055721011,0.8538461538461538,14.0,1659954.0
-bfs,coauth-DBLP,star,Star expansion,ok,5,12.367,12.291,12.462,534.0,,1.1881064463445095,1.0269230769230768,28.0,5123290.0
-bfs,coauth-DBLP,spla,Sparse linear algebra,ok,5,15.41,15.383,15.463,500.0,,1.4804496109136323,0.9615384615384616,14.0,1659954.0
-bfs,coauth-DBLP,native,Native hypergraph,ok,5,10.409,10.347,10.596,520.0,,1.0,1.0,14.0,1659954.0
-bfs,com-friendster,clique,Clique expansion,oom,0,,,,,78434.2,,,,
-bfs,com-friendster,star,Star expansion,ok,5,12.949,12.918,13.0,794.0,,0.9953112990007686,1.0530503978779842,25.0,9407289.0
-bfs,com-friendster,spla,Sparse linear algebra,ok,5,56.993,56.98,57.018,726.0,,4.380707148347425,0.9628647214854111,13.0,7835772.0
-bfs,com-friendster,native,Native hypergraph,ok,5,13.01,12.122,13.044,754.0,,1.0,1.0,13.0,7835772.0
-bfs,com-orkut,clique,Clique expansion,oom,0,,,,,412035.1,,,,
-bfs,com-orkut,star,Star expansion,ok,5,23.369,23.172,25.325,2174.0,,0.799733068683481,1.0362249761677789,13.0,17622765.0
-bfs,com-orkut,spla,Sparse linear algebra,ok,5,92.16,92.117,93.618,1718.0,,3.1538961705622666,0.8188751191611058,7.0,2321469.0
-bfs,com-orkut,native,Native hypergraph,ok,5,29.221,28.664,29.492,2098.0,,1.0,1.0,7.0,2321469.0
-bfs,livejournal,clique,Clique expansion,oom,0,,,,,41184847.1,,,,
-bfs,livejournal,star,Star expansion,ok,5,39.985,39.841,45.632,2162.0,,0.6846512105749802,1.0178907721280603,18.0,10501721.0
-bfs,livejournal,spla,Sparse linear algebra,ok,5,70.748,70.66,70.799,1726.0,,1.2113968699702065,0.812617702448211,9.0,3138853.0
-bfs,livejournal,native,Native hypergraph,ok,5,58.402,55.411,62.526,2124.0,,1.0,1.0,9.0,3138853.0
-bfs,web,clique,Clique expansion,oom,0,,,,,1610945314.4,,,,
-bfs,web,star,Star expansion,ok,5,42.454,42.388,46.999,2962.0,,0.7415675382976121,1.0563480741797433,13.0,39821755.0
-bfs,web,spla,Sparse linear algebra,ok,5,125.576,125.531,128.314,2466.0,,2.193505563415955,0.8794579172610556,7.0,27344149.0
-bfs,web,native,Native hypergraph,ok,5,57.249,57.103,61.553,2804.0,,1.0,1.0,7.0,27344149.0
-bfs,orkut-group,clique,Clique expansion,oom,0,,,,,37382716.4,,,,
-bfs,orkut-group,star,Star expansion,ok,5,22.72,22.534,23.038,5444.0,,0.40837602228812797,1.0077748981858572,11.0,11508023.0
-bfs,orkut-group,spla,Sparse linear algebra,ok,5,109.875,109.81,110.796,4190.0,,1.974925856025883,0.7756386523509812,6.0,2780557.0
-bfs,orkut-group,native,Native hypergraph,ok,5,55.635,55.336,56.708,5402.0,,1.0,1.0,6.0,2780557.0
+algorithm,s,input,strategy,strategy_label,status,runs_ok,time_ms,time_ms_min,time_ms_max,peak_mem_mb,projected_mb,native_speedup,mem_vs_native,components,nontrivial
+scc-s2,2,coauth-MAG-History,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s2,2,coauth-MAG-History,star,Star expansion,ok,5,132.46,131.624,132.779,412.0,,15.769742238646227,0.9809523809523809,1728194.0,25487.0
+scc-s2,2,coauth-MAG-History,spla,Sparse linear algebra,ok,5,39.908,38.923,42.85,2826.0,,4.75116165831114,6.728571428571429,1728194.0,25487.0
+scc-s2,2,coauth-MAG-History,native,Native hypergraph,ok,5,8.39963,8.29842,8.42141,420.0,,1.0,1.0,1728194.0,25487.0
+scc-s2,2,coauth-DBLP,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s2,2,coauth-DBLP,star,Star expansion,ok,5,2854.35,2814.08,2910.63,942.0,,28.32539446263769,1.3267605633802817,1476582.0,209514.0
+scc-s2,2,coauth-DBLP,spla,Sparse linear algebra,ok,5,307.174,305.741,308.711,18472.0,,3.0482683338295127,26.016901408450703,1476582.0,209514.0
+scc-s2,2,coauth-DBLP,native,Native hypergraph,ok,5,100.77,96.1862,105.05,710.0,,1.0,1.0,1476582.0,209514.0
+scc-s2,2,com-friendster,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s2,2,com-friendster,star,Star expansion,ok,5,1817.46,1783.03,1838.33,2544.0,,17.3248176921977,1.057356608478803,479346.0,43041.0
+scc-s2,2,com-friendster,spla,Sparse linear algebra,ok,5,167.756,155.121,172.802,8560.0,,1.5991230160621515,3.5577722360764756,479346.0,43041.0
+scc-s2,2,com-friendster,native,Native hypergraph,ok,5,104.905,96.36,107.953,2406.0,,1.0,1.0,479346.0,43041.0
+scc-s2,2,com-orkut,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s2,2,com-orkut,star,Star expansion,ok,3,177278.0,176325.0,177608.0,28170.0,,48.334264876286554,1.609530339389784,551108.0,65264.0
+scc-s2,2,com-orkut,spla,Sparse linear algebra,oom,0,,,,,151789.9,,,,
+scc-s2,2,com-orkut,native,Native hypergraph,ok,5,3667.75,3405.02,4100.84,17502.0,,1.0,1.0,551108.0,65264.0
+scc-s2,2,livejournal,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s2,2,livejournal,star,Star expansion,ok,5,48827.3,48738.1,49369.8,20934.0,,20.949988415298673,1.2197879035077497,5506257.0,18821.0
+scc-s2,2,livejournal,spla,Sparse linear algebra,oom,0,,,,,73008.3,,,,
+scc-s2,2,livejournal,native,Native hypergraph,ok,5,2330.66,2121.67,2834.23,17162.0,,1.0,1.0,5506257.0,18821.0
+scc-s2,2,web,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s2,2,web,star,Star expansion,oom,0,,,,,550366.8,,,,
+scc-s2,2,web,spla,Sparse linear algebra,oom,0,,,,,13226962.8,,,,
+scc-s2,2,web,native,Native hypergraph,ok,3,121867.0,120514.0,122352.0,18056.0,,1.0,1.0,8098078.0,5284.0
+scc-s2,2,orkut-group,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s2,2,orkut-group,star,Star expansion,oom,0,,,,,98483.6,,,,
+scc-s2,2,orkut-group,spla,Sparse linear algebra,oom,0,,,,,1194644.3,,,,
+scc-s2,2,orkut-group,native,Native hypergraph,ok,5,28112.2,28015.0,28277.3,20520.0,,1.0,1.0,2201537.0,1988.0
+scc-s4,4,coauth-MAG-History,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s4,4,coauth-MAG-History,star,Star expansion,ok,5,15.1166,14.8564,15.136,412.0,,3.6466050238940126,0.9809523809523809,1805509.0,2686.0
+scc-s4,4,coauth-MAG-History,spla,Sparse linear algebra,ok,5,36.786,36.208,39.193,2826.0,,8.873953958493653,6.728571428571429,1805509.0,2686.0
+scc-s4,4,coauth-MAG-History,native,Native hypergraph,ok,5,4.14539,4.07962,4.36218,420.0,,1.0,1.0,1805509.0,2686.0
+scc-s4,4,coauth-DBLP,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s4,4,coauth-DBLP,star,Star expansion,ok,5,117.653,112.842,119.819,664.0,,3.5834965384275663,0.9352112676056338,3384781.0,128883.0
+scc-s4,4,coauth-DBLP,spla,Sparse linear algebra,ok,5,246.402,244.309,248.725,18472.0,,7.504957069191853,26.016901408450703,3384781.0,128883.0
+scc-s4,4,coauth-DBLP,native,Native hypergraph,ok,5,32.8319,28.3116,32.9829,710.0,,1.0,1.0,3384781.0,128883.0
+scc-s4,4,com-friendster,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s4,4,com-friendster,star,Star expansion,ok,5,382.9,379.678,385.27,2398.0,,5.0035151359926395,0.9966749792186201,1234444.0,22559.0
+scc-s4,4,com-friendster,spla,Sparse linear algebra,ok,5,109.28,105.537,111.785,8560.0,,1.4280076627351155,3.5577722360764756,1234444.0,22559.0
+scc-s4,4,com-friendster,native,Native hypergraph,ok,5,76.5262,74.8858,82.1756,2406.0,,1.0,1.0,1234444.0,22559.0
+scc-s4,4,com-orkut,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s4,4,com-orkut,star,Star expansion,ok,5,28151.5,28002.9,28291.3,19226.0,,13.78191947675557,1.0985030282253456,12554702.0,17571.0
+scc-s4,4,com-orkut,spla,Sparse linear algebra,oom,0,,,,,151789.9,,,,
+scc-s4,4,com-orkut,native,Native hypergraph,ok,5,2042.64,2024.7,2068.86,17502.0,,1.0,1.0,12554702.0,17571.0
+scc-s4,4,livejournal,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s4,4,livejournal,star,Star expansion,ok,5,15378.8,15335.0,15771.3,18324.0,,8.17829869604986,1.0677077263722177,6729287.0,14658.0
+scc-s4,4,livejournal,spla,Sparse linear algebra,oom,0,,,,,73008.3,,,,
+scc-s4,4,livejournal,native,Native hypergraph,ok,5,1880.44,1797.06,1920.26,17162.0,,1.0,1.0,6729287.0,14658.0
+scc-s4,4,web,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s4,4,web,star,Star expansion,oom,0,,,,,54361.9,,,,
+scc-s4,4,web,spla,Sparse linear algebra,oom,0,,,,,13226962.8,,,,
+scc-s4,4,web,native,Native hypergraph,ok,5,29497.0,29269.5,30313.4,18054.0,,1.0,1.0,10877221.0,1982.0
+scc-s4,4,orkut-group,clique,Clique expansion,n/a,0,,,,,,,,,
+scc-s4,4,orkut-group,star,Star expansion,oom,0,,,,,35030.9,,,,
+scc-s4,4,orkut-group,spla,Sparse linear algebra,oom,0,,,,,1194644.3,,,,
+scc-s4,4,orkut-group,native,Native hypergraph,ok,5,24977.9,24783.9,25081.8,20520.0,,1.0,1.0,4810929.0,4476.0
