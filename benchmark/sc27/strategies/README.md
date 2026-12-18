@@ -23,7 +23,7 @@ GPU memory of BFS and PageRank on a hypergraph processed in four ways:
 - `gpu_mem.py`: runs one command and polls NVML every 20 ms; reports the peak device memory attributed to the
   command's processes (and, as a cross-check, the growth of the device's used memory).
 - `run_strategies.sh`: builds everything, expands the inputs, runs strategies x algorithms x inputs.
-- The figure itself is made by the "Fig. 3" section of `../sc27_plots.ipynb`.
+- The figure itself is made by the "Fig. 3" section of `../sc27_plots.ipynb`. It shows BFS only, with the bars named by strategy (clique expansion, star expansion, sparse linear algebra, native hypergraph); the PageRank rows stay in `raw.csv`.
 - `results/v100s/`: the raw results used in the paper (`raw.csv`, `env.txt`, the expansion statistics).
 
 ## Reproduce
