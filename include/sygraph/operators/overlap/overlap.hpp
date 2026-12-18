@@ -650,9 +650,13 @@ public:
   uint32_t* pool() const { return _pool; }
   uint32_t* pool2() const { return _pool2; }
   uint64_t* aux() const { return _aux; }
-  /// @brief Device memory for one prefix-filtering plan, shared by the kernels of the device tier.
+  /// @brief Device memory for the prefix-filtering plans of the device tier, grown on demand.
   void* plan(size_t bytes) {
-    if (!_plan) { _plan = memory::detail::memoryAlloc<uint64_t, memory::space::device>((bytes + 7) / 8, _q); }
+    if (bytes > _plan_bytes) {
+      memory::detail::releaseUSM(_plan, _q);
+      _plan = memory::detail::memoryAlloc<uint64_t, memory::space::device>((bytes + 7) / 8, _q);
+      _plan_bytes = bytes;
+    }
     return _plan;
   }
 
@@ -676,6 +680,7 @@ private:
   size_t _aux_entries = 0;
   size_t _dense_groups = 0;
   uint64_t* _plan = nullptr;
+  size_t _plan_bytes = 0;
 };
 
 namespace detail {
@@ -1048,17 +1053,25 @@ sygraph::Event run(HypergraphT& H, size_t count, GetT get, OutDev out, uint32_t 
     uint32_t* cnt = ws.dense();
     uint32_t* touched = cnt + m;
     uint32_t* nt = counters + 7;
-    Plan* planbuf = static_cast<Plan*>(ws.plan(sizeof(Plan)));
-    for (const uint32_t f : huge) {
+    // the plans of all of them at once, one work-group per hyperedge (one group per plan in turn idled the device)
+    Plan* plans = static_cast<Plan*>(ws.plan(sizeof(Plan) * n5));
+    const uint32_t* l5 = lists[5];
+    last = q.submit([&](sycl::handler& h) {
+      h.depends_on(last);
+      h.parallel_for(sycl::nd_range<1>{std::min<size_t>(n5, groups) * dense_wg, dense_wg},
+                     [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
+                       for (uint32_t i = static_cast<uint32_t>(it.get_group_linear_id()); i < n5; i += static_cast<uint32_t>(it.get_group_range(0))) {
+                         const Plan plan = teamPlan(it.get_group(), args, l5[i]);
+                         if (it.get_local_linear_id() == 0) { plans[i] = plan; }
+                       }
+                     });
+    });
+    for (uint32_t i = 0; i < n5; ++i) {
+      const uint32_t f = huge[i];
+      const Plan* planbuf = plans + i;
       auto e0 = q.submit([&](sycl::handler& h) {
         h.depends_on(last);
-        h.parallel_for(sycl::nd_range<1>{dense_wg, dense_wg}, [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(sg_size)]] {
-          const Plan plan = teamPlan(it.get_group(), args, f);
-          if (it.get_local_linear_id() == 0) {
-            *planbuf = plan;
-            *nt = 0;
-          }
-        });
+        h.single_task([=]() { *nt = 0; });
       });
       auto e1 = q.submit([&](sycl::handler& h) {
         h.depends_on(e0);
