@@ -68,6 +68,21 @@ concept GraphConcept = TraversableConcept<GraphT> && requires(GraphT g) {
   { g.getProperties() } -> std::convertible_to<Properties>;
 } && DeviceGraphConcept<GraphT>;
 
+/**
+ * @brief A host hypergraph: a vertex count, a hyperedge count, and two traversable side views, `vertices()` (vertices as
+ *        rows, their hyperedges as columns) and `hyperedges()` (hyperedges as rows, their vertices as columns).
+ *
+ * `HypergraphCSR` satisfies it; a graph does not, since it has no hyperedges and no side views.
+ */
+template<typename HypergraphT>
+concept HypergraphConcept = requires(HypergraphT& h) {
+  { h.getQueue() } -> std::convertible_to<sycl::queue>;
+  { h.getVertexCount() } -> std::convertible_to<size_t>;
+  { h.getHyperedgeCount() } -> std::convertible_to<size_t>;
+  requires TraversableConcept<std::remove_cvref_t<decltype(h.vertices())>>;
+  requires TraversableConcept<std::remove_cvref_t<decltype(h.hyperedges())>>;
+};
+
 } // namespace detail
 } // namespace graph
 } // namespace sygraph

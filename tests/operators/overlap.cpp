@@ -13,6 +13,10 @@ namespace overlap = sygraph::operators::overlap;
 
 using Pairs = std::map<std::pair<uint32_t, uint32_t>, uint32_t>;
 
+// the operator takes hypergraphs only: a graph is rejected at compile time
+static_assert(sygraph::graph::detail::HypergraphConcept<sygraph::graph::detail::HypergraphCSR<space::shared, uint, uint, float>>);
+static_assert(!sygraph::graph::detail::HypergraphConcept<sygraph::graph::detail::GraphCSR<space::shared, uint, uint, float>>);
+
 // A random hypergraph with skewed hyperedge sizes and a few hub vertices, so that all three tiers get work.
 std::vector<std::vector<uint32_t>> randomHypergraph(uint32_t n, uint32_t m, uint32_t seed) {
   std::mt19937 rng(seed);
