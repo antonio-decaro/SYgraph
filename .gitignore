@@ -62,3 +62,6 @@ html/
 
 # Benchmark builds, converted graphs and results
 benchmark/work/
+
+# SC'27 artifact: raw results and plotted data are versioned
+!benchmark/sc27/**/*.csv
