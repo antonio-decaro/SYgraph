@@ -145,7 +145,18 @@ int main(int argc, char** argv) {
       std::sort(sorted.begin(), sorted.end());
       result = std::unique(sorted.begin(), sorted.end()) - sorted.begin();
       if (last) {
-        std::cout << "s-components: " << result << std::endl;
+        size_t nontrivial = 0;
+        {
+          std::vector<uint32_t> all = labels;
+          std::sort(all.begin(), all.end());
+          for (size_t i = 0; i < all.size();) {
+            size_t j = i;
+            while (j < all.size() && all[j] == all[i]) { ++j; }
+            nontrivial += j - i > 1;
+            i = j;
+          }
+        }
+        std::cout << "s-components: " << result << ", non-trivial: " << nontrivial << std::endl;
         if (check) {
           std::vector<uint32_t> parent(m);
           for (uint32_t i = 0; i < m; ++i) { parent[i] = i; }
