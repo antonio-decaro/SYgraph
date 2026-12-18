@@ -142,6 +142,11 @@ int main(int argc, char** argv) {
   std::cerr << "[!] Done" << std::endl;
 
   std::cerr << "Iterations: " << details.iterations << std::endl;
+  {
+    auto distances = bfs.getDistances();
+    size_t reached = std::count_if(distances.begin(), distances.end(), [&](auto d) { return d != size + 1; });
+    std::cout << "Reached vertices: " << reached << "/" << size << std::endl;
+  }
   if (advance_direction == sygraph::algorithms::bfs_direction::hybrid) {
     std::cerr << "Push steps: " << details.push_steps.size() << std::endl;
     std::cerr << "Pull steps: " << details.pull_steps.size() << std::endl;
