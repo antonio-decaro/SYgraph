@@ -25,6 +25,7 @@ source "$HERE/../../config.sh" # BENCH_GPU, BENCH_TIMEOUT, BENCH_CUDA_ARCH, Page
 : "${STRAT_GPU_BYTES:=$((32 * 1024 * 1024 * 1024))}"          # V100S: clique expansions larger than this are OOM
 : "${STRAT_BFS_ADVANCE:=hybrid}"                              # direction of SYgraph's graph and hypergraph BFS
 : "${STRAT_PR_ITERS:=20}"                                     # PageRank runs exactly this many iterations everywhere
+: "${STRAT_CHECK_ALGOS:=bfs pr}"                              # algorithms whose first run also runs the program's -c check
 : "${STRAT_WAIT_IDLE:=1}"                                     # wait until no other process uses the GPU before each run
 : "${SYGRAPH_BIN:=$STRAT_BUILD/sygraph/bin}"
 : "${SYGRAPH_CXX:=icpx}"
@@ -149,7 +150,9 @@ run_one() {
   for ((r = 0; r < STRAT_RUNS; r++)); do
     wait_idle
     local cmd out status ms mem iters reached
-    cmd=$(command_for "$strategy" "$algo" "$g" $((r == 0)))
+    local check=0
+    [[ $r == 0 && " $STRAT_CHECK_ALGOS " == *" $algo "* ]] && check=1
+    cmd=$(command_for "$strategy" "$algo" "$g" $check)
     echo "## run $r: $cmd" >>"$logf"
     out=$($PYTHON "$HERE/gpu_mem.py" --gpu "$BENCH_GPU" --timeout "$BENCH_TIMEOUT" -- $cmd 2>&1)
     echo "$out" >>"$logf"
@@ -165,7 +168,7 @@ run_one() {
       status=oom
     elif [[ $code != 0 || -z $ms ]]; then
       status=error
-    elif grep -q 'Validation: \[.*FAIL' <<<"$out"; then
+    elif grep -qiE 'Validation: \[.*fail' <<<"$out"; then
       status=invalid
     elif [[ $algo == bfs && -n $reached && $reached != $(expected_reached "$strategy" "$stats") ]]; then
       status=invalid
