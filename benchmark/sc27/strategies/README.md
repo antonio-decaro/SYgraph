@@ -71,3 +71,11 @@ build of the examples.
   `status` is `ok`, `oom` (expansion too large, or the run failed to allocate), `timeout`, `error` or `invalid`;
   `projected_mb` is the projected CSR size of an expansion that was not built; `iterations` is the BFS levels or
   PageRank iterations reported by the program.
+
+## Results on the V100S (`results/v100s/`)
+
+The clique expansion fits the GPU only for `coauth-MAG-History` and `coauth-DBLP`. Its projected CSR size is the exact
+deduplicated count for `com-friendster` (77 GB) and `com-orkut` (402 GB); for `livejournal`, `web` and `orkut-group`
+(hyperedges of up to 11.6M pins) counting was too expensive and the projection is the upper bound sum_e |e|(|e|-1).
+Every BFS reached the same vertices as the host reference, and the PageRank `-c` checks passed on `coauth-MAG-History`,
+`coauth-DBLP` and `com-friendster`.
