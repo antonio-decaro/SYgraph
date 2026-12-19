@@ -82,11 +82,10 @@ GPU_MEM_MB = 32 * 1024  # V100S
 
 
 def bar_color(strategy, framework):
-    """Shade of the strategy's hue: frameworks of one strategy get distinct, ordered shades."""
-    fws = [f for s, f, _ in BARS if s == strategy]
-    fws = list(dict.fromkeys(fws))
-    k = fws.index(framework)
-    return plt.get_cmap(STRATEGY_HUE[strategy])(0.75 - 0.4 * k / max(len(fws) - 1, 1) if len(fws) > 1 else 0.6)
+    """Shade of the strategy's seaborn palette: frameworks of one strategy get distinct, ordered shades (darkest first)."""
+    fws = list(dict.fromkeys(f for s, f, _ in BARS if s == strategy))
+    shades = sns.color_palette(STRATEGY_HUE[strategy], len(fws) + 2)[::-1]
+    return shades[1 + fws.index(framework)]
 
 
 def summarize3(group):
@@ -133,15 +132,38 @@ def layout(algo):
 def xpos(i_input, i_bar, n_gpu, slot):
     return i_input - 0.4 + slot * (i_bar + 0.5 + (0.6 if i_bar >= n_gpu else 0))
 
-STATUS_TEXT = {"oom": "OOM", "timeout": "Timeout", "n/a": "n/a", "error": "Error", "invalid": "Invalid"}
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+from matplotlib.ticker import FixedLocator, NullLocator
+
+STATUS_MARK = {  # runs that did not finish: a marker at the foot of their slot (explained in the legend)
+    "oom": dict(marker="X", color="#c0392b", label="OOM (out of memory)"),
+    "timeout": dict(marker="v", color="black", label="Timeout (30 min)"),
+    "n/a": dict(marker="o", color="#9e9e9e", mfc="white", label="n/a (not expressible)"),
+    "error": dict(marker="*", color="black", label="Error"),
+    "invalid": dict(marker="*", color="black", label="Invalid"),
+}
+TIME_TICKS = [(1, "1 ms"), (10, "10 ms"), (100, "100 ms"), (1e3, "1 s"), (1e4, "10 s"), (1e5, "100 s"), (6e5, "10 min")]
+MEM_TICKS = [(100, "100 MB"), (1024, "1 GB"), (10 * 1024, "10 GB"), (100 * 1024, "100 GB"), (1024**2, "1 TB"),
+             (10 * 1024**2, "10 TB"), (100 * 1024**2, "100 TB"), (1024**3, "1 PB")]
+
+
+def set_ticks(ax, ticks):
+    ax.yaxis.set_major_locator(FixedLocator([t for t, _ in ticks]))
+    ax.yaxis.set_minor_locator(NullLocator())
+    ax.set_yticklabels([l for _, l in ticks])
+
+
+sns.set_theme(context="paper", style="whitegrid", font_scale=1.1)
 fig, axes = plt.subplots(2, len(PANELS3), figsize=(7.2 * len(PANELS3), 6.0), sharex=True, squeeze=False)
+seen = set()
 for col, (algo, title) in enumerate(PANELS3):
     data = fig3[fig3["algorithm"] == algo].set_index(["input", "strategy", "framework", "device"])
     pbars, n_gpu, slot = layout(algo)
     for row in range(2):
         ax = axes[row, col]
         ax.set_yscale("log")
-        floor = 1 if row == 0 else 100
+        floor = 0.5 if row == 0 else 50
         for gi, g in enumerate(order):
             for bi, (s, f, d) in enumerate(pbars):
                 x = xpos(gi, bi, n_gpu, slot)
@@ -159,37 +181,65 @@ for col, (algo, title) in enumerate(PANELS3):
                     else:
                         ax.bar(x, r["peak_mem_mb"] - floor, bottom=floor, width=slot, color=c, edgecolor="black", lw=0.4, hatch=hatch)
                 else:
-                    text = STATUS_TEXT.get(r["status"], r["status"])
                     if row == 1 and r["status"] == "oom" and pd.notna(r["projected_mb"]):
                         ax.bar(x, r["projected_mb"] - floor, bottom=floor, width=slot, facecolor="white", edgecolor=c, lw=0.8, hatch="xx")
-                    ax.text(x, floor * 1.15, text, rotation=90, ha="center", va="bottom", fontsize=6)
+                        seen.add("projected")
+                    m = STATUS_MARK.get(r["status"], STATUS_MARK["error"])
+                    ax.plot([x], [floor * 1.6], ls="none", marker=m["marker"], color=m["color"], mfc=m.get("mfc", m["color"]),
+                            mec=m["color"], ms=5, clip_on=False, zorder=5)
+                    seen.add(r["status"])
             if gi < len(order) - 1:
                 ax.axvline(gi + 0.5, color="#bbbbbb", lw=0.6)
             ax.axvline(xpos(gi, n_gpu, n_gpu, slot) - slot * 0.8, color="black", lw=0.6, ls=":")  # GPU | CPU
-        ax.set_ylim(bottom=floor)
         if row == 0:
-            ax.set_ylim(top=FIG3_TIMEOUT_MS * 3)
+            ax.set_ylim(floor, FIG3_TIMEOUT_MS * 3)
+            set_ticks(ax, TIME_TICKS)
             ax.axhline(FIG3_TIMEOUT_MS, color="black", lw=0.6, ls="--")
+            ax.text(len(order) - 0.55, FIG3_TIMEOUT_MS * 1.15, "30 min timeout", fontsize=7, va="bottom", ha="right")
             ax.set_title(title)
-            ax.set_ylabel("Time to solution (ms)" if col == 0 else "")
+            ax.set_ylabel("Time to solution" if col == 0 else "")
         else:
+            ax.set_ylim(floor, 4 * 1024**3)
+            set_ticks(ax, MEM_TICKS)
             ax.axhline(GPU_MEM_MB, color="black", lw=0.8, ls="--")
             ax.text(-0.45, GPU_MEM_MB * 1.2, "32 GB (GPU bars)", fontsize=7, va="bottom")
             ax.axhline(160 * 1024, color="black", lw=0.6, ls="-.")
             ax.text(-0.45, 160 * 1024 * 1.2, "160 GB host cap (CPU bars)", fontsize=7, va="bottom")
-            ax.set_ylim(top=4e7)
-            ax.set_ylabel("Peak memory (MB)" if col == 0 else "")
+            ax.set_ylabel("Peak memory" if col == 0 else "")
         ax.grid(axis="x", visible=False)
     axes[1, col].set_xticks(range(len(order)), [f"{ALIAS[g]}\n{DATASETS.set_index('input').loc[g, 'pins_label']} pins" for g in order])
-    axes[0, col].text(0.01, 0.97, "GPU | CPU (hatched) per input", transform=axes[0, col].transAxes, fontsize=7, va="top")
 
-from matplotlib.patches import Patch
-handles = [Patch(facecolor=bar_color(s, f), edgecolor="black", lw=0.4, hatch="////" if d == "cpu" else None,
-                 label=(STRATEGY_NAME[s] + (f": {FRAMEWORK_NAME[f]}" if f != "-" else "")) + f" ({d.upper()})")
-           for s, f, d in bars]
-handles += [Patch(facecolor="#808080", edgecolor="black", lw=0.4, label="compute (solid)"),
-            Patch(facecolor="#808080", alpha=0.35, edgecolor="black", lw=0.4, label="conversion (light, stacked)")]
-fig.legend(handles=handles, loc="upper center", ncol=4, frameon=False, fontsize=7.5, bbox_to_anchor=(0.5, 1.12))
+# Legend: one column per strategy (its GPU frameworks, then its CPU ones), then a key column.
+blank = Patch(visible=False)
+columns = []
+for strategy in STRATEGY_NAME:
+    entries = [(blank, STRATEGY_NAME[strategy])]
+    for s, f, d in bars:
+        if s == strategy:
+            entries.append((Patch(facecolor=bar_color(s, f), edgecolor="black", lw=0.4, hatch="////" if d == "cpu" else None),
+                            (FRAMEWORK_NAME[f] + " " if f != "-" else "") + f"({d.upper()})"))
+    columns.append(entries)
+key = [(blank, "Key"), (Patch(facecolor="#808080", edgecolor="black", lw=0.4), "compute"),
+       (Patch(facecolor="#808080", alpha=0.35, edgecolor="black", lw=0.4), "conversion (stacked)"),
+       (Patch(facecolor="white", edgecolor="black", lw=0.4, hatch="////"), "CPU (right of the dotted line)")]
+if "projected" in seen:
+    key.append((Patch(facecolor="white", edgecolor="#505050", hatch="xx", lw=0.8), "projected size (OOM)"))
+for st, m in STATUS_MARK.items():
+    if st in seen:
+        key.append((Line2D([], [], ls="none", marker=m["marker"], color=m["color"], mfc=m.get("mfc", m["color"]), ms=6), m["label"]))
+columns.append(key)
+nrows = max(len(c) for c in columns)
+handles, labels = [], []
+for c in columns:  # matplotlib fills a legend column by column
+    c = c + [(blank, "")] * (nrows - len(c))
+    handles += [h for h, _ in c]
+    labels += [l for _, l in c]
+leg = fig.legend(handles, labels, loc="upper center", ncol=len(columns), frameon=False, fontsize=7.5, bbox_to_anchor=(0.5, 1.19),
+                 handlelength=1.6, columnspacing=1.6)
+heads = {STRATEGY_NAME[s] for s in STRATEGY_NAME} | {"Key"}
+for t in leg.get_texts():
+    if t.get_text() in heads:
+        t.set_fontweight("bold")
 fig.tight_layout()
 plotted = fig3[["algorithm", "input", "alias", "pins", "strategy", "framework", "device", "label", "status", "runs_ok", "conversion_ms",
                 "compute_ms", "total_ms", "conversion_share", "peak_mem_mb", "memory", "projected_mb", "reached", "total_vs_best_gpu"]]
