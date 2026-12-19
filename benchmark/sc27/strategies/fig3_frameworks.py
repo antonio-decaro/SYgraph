@@ -173,16 +173,12 @@ def draw_labels(ax, labels, slot):
             runs.append(([x], top, text, [c]))
     merged = []  # nearby runs of the same label at different heights: one label over the tallest (they would overlap)
     for run in runs:
-        if merged and run[2] == merged[-1][2] and run[2] != "n/a" and run[0][0] - merged[-1][0][-1] < 2.5 * slot:
+        if merged and run[2] == merged[-1][2] and run[0][0] - merged[-1][0][-1] < 2.5 * slot:
             xs, top, text, cs = merged[-1]
             merged[-1] = (xs + run[0], max(top, run[1]), text, cs + run[3])
         else:
             merged.append(run)
     for xs, top, text, cs in merged:
-        if text == "n/a":  # at the foot of the slots, grey
-            ax.text((xs[0] + xs[-1]) / 2, top * 1.3, text, rotation=0 if len(xs) > 2 else 90, ha="center", va="bottom",
-                    fontsize=5.5, color="#808080")
-            continue
         color = dark(cs[0]) if len(cs) == 1 else "#404040"  # a run spans several frameworks: neutral
         ax.text((xs[0] + xs[-1]) / 2, top * 1.2, text, rotation=0 if len(xs) > 3 else 90, ha="center", va="bottom",
                 fontsize=5.5, color=color)
@@ -237,7 +233,8 @@ for col, (algo, title) in enumerate(PANELS3):
                     failed_bar(ax, x, top, floor, slot, c, r["status"], labels)
                     seen.add(r["status"])
                 else:
-                    labels.append((x, floor, "n/a" if r["status"] == "n/a" else r["status"].upper(), (0.5, 0.5, 0.5)))
+                    ax.text(x, floor * 1.3, "n/a" if r["status"] == "n/a" else r["status"].upper(), rotation=90, ha="center",
+                            va="bottom", fontsize=3.3, color="black")  # one per slot (a slot is ~2.6 pt wide)
                     seen.add(r["status"])
             draw_labels(ax, labels, slot)
             if gi < len(order) - 1:
