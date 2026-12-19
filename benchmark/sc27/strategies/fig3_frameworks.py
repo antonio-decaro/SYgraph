@@ -4,7 +4,7 @@ CPU (data: run_frameworks.sh, results/v100s-sbfs/raw.csv; see README.md, section
 
 Per input: bars grouped by strategy, its GPU frameworks then its CPU ones (hatched). One hue per strategy (clique, star / s-line, sparse
 LA, native), one shade per framework. Time to solution is stacked on a log axis: compute (solid) under conversion
-(light). Peak memory below (GPU memory for GPU bars, resident set for CPU bars). OOM and timeout runs are hollow bars hatched in their own colour, labelled on top, capped at the timeout (time) and at the device memory (memory; projected sizes are in the CSV only); every panel has the same slots, a run that does not exist is marked n/a. Sized for a 7 in wide figure* strip (legend: a row per strategy, then the key).
+(light). Peak memory below (GPU memory for GPU bars, resident set for CPU bars). OOM and timeout runs are hollow bars hatched in their own colour, labelled on top, capped at the timeout (time) and at the device memory (memory; projected sizes are in the CSV only); every panel has the same slots, a run that does not exist is a red x (n/a). Sized for a 7 in wide figure* strip (legend: a row per strategy, then the key).
 Our GPU native implementation is left out (SHOW_OURS).
 
 The setup (dataset aliases, pins, save()) follows the first cell of ../sc27_plots.ipynb; the cells below are meant to
@@ -148,9 +148,10 @@ FAILED = {  # runs that did not finish: a hollow bar in the strategy colour, hat
     "oom": dict(hatch="xxxx", text="OOM", label="OOM: out of memory"),
     "timeout": dict(hatch="....", text="TO", label="TO: timeout"),
 }
-STATUS_MARK = {  # no bar: its name written at the foot of the slot
+NA_MS = 1.4  # marker size (pt): narrower than a slot, so neighbouring marks stay apart
+STATUS_MARK = {  # no bar: a marker at the foot of the slot
     "timeout": dict(marker="v", color="black", label="Timeout (30 min)"),
-    "n/a": dict(marker="o", color="#9e9e9e", label="n/a: not applicable"),
+    "n/a": dict(marker="x", color="#c0392b", label="n/a: not applicable"),
     "error": dict(marker="*", color="black", label="Error"),
     "invalid": dict(marker="*", color="black", label="Invalid"),
 }
@@ -249,8 +250,9 @@ for col, (algo, title) in enumerate(PANELS3):
                     failed_bar(ax, x, top, floor, slot, c, r["status"], labels)
                     seen.add(r["status"])
                 else:
-                    ax.text(x, floor * 1.3, "n/a" if r["status"] == "n/a" else r["status"].upper(), rotation=90, ha="center",
-                            va="bottom", fontsize=3.3, color="black")  # one per slot (a slot is ~2.6 pt wide)
+                    m = STATUS_MARK.get(r["status"], STATUS_MARK["error"])  # one per slot (a slot is ~2.6 pt wide)
+                    ax.plot([x], [floor * 1.6], ls="none", marker=m["marker"], color=m["color"], ms=NA_MS, mew=0.6,
+                            clip_on=False, zorder=5)
                     seen.add(r["status"])
             draw_labels(ax, labels, slot)
             if gi < len(order) - 1:
@@ -294,7 +296,7 @@ for st, f in FAILED.items():
         key.append((Patch(facecolor="white", edgecolor="#505050", hatch=f["hatch"], lw=0.6), f["label"]))
 for st, m in STATUS_MARK.items():
     if st in seen and st not in FAILED:
-        key.append((blank, m["label"]))  # written in the slot itself
+        key.append((Line2D([], [], ls="none", marker=m["marker"], color=m["color"], ms=3.5, mew=0.8), m["label"]))
 rows = columns
 ncols = max(len(r) for r in rows)
 handles, labels = [], []
