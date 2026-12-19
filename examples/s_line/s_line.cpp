@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
   app.add_option("--algo", algo, "count | build | scc | sbfs")->check(CLI::IsMember({"count", "build", "scc", "sbfs"}));
   app.add_option("--source", source, "sbfs only: source hyperedge (default: the one with the most two-hop work)");
   app.add_option("-r,--reps", reps, "Repetitions; the median time is printed")->check(CLI::PositiveNumber);
+  app.add_option("--pool-fraction", config.pool_memory_fraction, "Fraction of the device memory the s-overlap partition pools may take")->check(CLI::Range(0.001f, 0.9f));
   app.add_option("--filter-ratio", config.filter_ratio, "Prefix filtering: smallest work removed, in percent of the work left (0 disables it)");
   app.add_flag("-c,--validate", check, "Validate against a host implementation");
   CLI11_PARSE(app, argc, argv);

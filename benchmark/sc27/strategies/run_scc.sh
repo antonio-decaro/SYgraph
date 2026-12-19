@@ -22,6 +22,7 @@ source "$HERE/../../config.sh"
 : "${SCC_TIMEOUT:=1200}"
 : "${STRAT_BUILD:=$BENCH_WORK/sc27-strategies/build}"
 : "${SCC_OUT:=$BENCH_WORK/sc27-strategies/results/scc-$(date +%Y%m%d-%H%M)-$(hostname -s)}"
+: "${SCC_NATIVE_ARGS:=--pool-fraction 0.1}" # s-overlap partition pools: 10% of the device memory (default 40%)
 : "${STRAT_WAIT_IDLE:=1}"
 : "${SYGRAPH_BIN:=$STRAT_BUILD/sygraph/bin}"
 : "${SYGRAPH_CXX:=icpx}"
@@ -69,7 +70,7 @@ command_for() {
   local strategy=$1 g=$2 s=$3 check=$4 f c=()
   f=$(input_file "$g")
   case $strategy in
-    native) c=("$SYGRAPH_BIN/s_line" "$f" -s "$s" --algo scc) ;;
+    native) c=("$SYGRAPH_BIN/s_line" "$f" -s "$s" --algo scc $SCC_NATIVE_ARGS) ;;
     star) c=("$SYGRAPH_BIN/s_line_cc" "$f" -s "$s") ;;
     spla) c=("$TOOLS/spla_scc" "$f" -s "$s") ;;
   esac
@@ -147,6 +148,7 @@ write_env() {
     $SYGRAPH_CXX --version 2>/dev/null | head -1
     echo "sygraph: $(git -C "$SYGRAPH_ROOT" describe --always --dirty) ($(git -C "$SYGRAPH_ROOT" rev-parse --abbrev-ref HEAD))"
     echo "inputs: $STRAT_INPUTS"
+    echo "native args: $SCC_NATIVE_ARGS"
     echo "s: $SCC_S; strategies: clique (n/a) $SCC_STRATEGIES; runs: $STRAT_RUNS (3 above 1 min, 1 above 5 min); timeout: ${SCC_TIMEOUT}s"
   } >"$SCC_OUT/env.txt"
 }

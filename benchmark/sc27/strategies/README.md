@@ -13,6 +13,22 @@ GPU memory of BFS and PageRank on a hypergraph processed in four ways:
 | `spla`   | incidence matrix H with cuSPARSE: two SpMVs (H^T, then H) per BFS level or PageRank iteration | `spla_bfs_pr.cu` |
 | `native` | SYgraph hypergraph algorithms (`HypergraphBFS`, `HypergraphPR`) | examples `hyper_bfs`, `hyper_pr` |
 
+## Datasets and aliases
+
+The paper names the inputs by these aliases (suffix: C = communities, G = group memberships, T = trackers). The
+mapping lives in one place in code, the `DATASETS` table in the setup cell of `../sc27_plots.ipynb`, which also writes
+it with the counts to `../figures/datasets.csv`; keep this table in step with it. Inputs are listed by pins.
+
+| Input | Alias | Description | Vertices | Hyperedges | Pins |
+|---|---|---|---:|---:|---:|
+| `coauth-MAG-History` | MAG-H | co-authorship (MAG, History) | 1,034,876 | 1,813,147 | 2,398,702 |
+| `coauth-DBLP` | DBLP | co-authorship (DBLP) | 1,930,378 | 3,700,681 | 10,326,773 |
+| `com-friendster` | FS-C | Friendster communities | 7,944,949 | 1,620,991 | 23,479,217 |
+| `com-orkut` | OK-C | Orkut communities | 2,322,299 | 15,301,901 | 107,080,530 |
+| `livejournal` | LJ-G | LiveJournal group memberships | 3,201,203 | 7,489,073 | 112,307,385 |
+| `web` | WEB-T | web trackers | 27,665,730 | 12,756,244 | 140,613,762 |
+| `orkut-group` | OK-G | Orkut group memberships | 2,783,196 | 8,730,857 | 327,037,487 |
+
 ## Files
 
 - `hg_expand.cpp`: writes the star and clique expansions in SYgraph's binary CSR format. Before the clique expansion is
@@ -26,7 +42,8 @@ GPU memory of BFS and PageRank on a hypergraph processed in four ways:
 - `gpu_mem.py`: runs one command and polls NVML every 20 ms; reports the peak device memory attributed to the
   command's processes (and, as a cross-check, the growth of the device's used memory).
 - `run_strategies.sh`: builds everything, expands the inputs, runs strategies x algorithms x inputs.
-- The BFS/PageRank results below are not plotted any more: Fig. 3 (section "Fig. 3" of `../sc27_plots.ipynb`) shows s-connected components, see the last section.
+- Fig. 3 (section "Fig. 3" of `../sc27_plots.ipynb`) shows BFS (left) and s-connected components with s = 2 (right, last
+  section). The PageRank results are not plotted.
 - `results/v100s/`: the raw results used in the paper (`raw.csv`, `env.txt`, the expansion statistics).
 
 ## Reproduce
@@ -83,6 +100,27 @@ deduplicated count for `com-friendster` (77 GB) and `com-orkut` (402 GB); for `l
 Every BFS reached the same vertices as the host reference, and the PageRank `-c` checks passed on `coauth-MAG-History`,
 `coauth-DBLP` and `com-friendster`.
 
+The BFS rows of `raw.csv` come from a rerun (`env.bfs.txt`) after the native BFS fix on branch
+`native-bfs-direction` (merged here): a per-side edge-based direction rule (alpha 7.5, the graph BFS's 15 per side;
+beta 24; one setting for every input) and a level claim without compare-and-swap, the benign race the graph BFS
+already uses (on CUDA the compare-and-swap carried a system-scope fence per call). The earlier BFS rows are kept in
+`raw.bfs-before.csv`. Median hybrid BFS times (ms) after the fix, clique / star / sparse LA / native:
+
+| Alias | Clique | Star | Sparse LA | Native (before) |
+|---|---:|---:|---:|---:|
+| MAG-H | 5.8 | 8.6 | 5.2 | 5.9 (7.0) |
+| DBLP | 5.8 | 12.3 | 15.4 | 9.4 (10.4) |
+| FS-C | OOM | 14.3 | 57.4 | 9.6 (13.0) |
+| OK-C | OOM | 24.5 | 92.2 | 16.6 (29.2) |
+| LJ-G | OOM | 43.2 | 70.8 | 31.5 (58.4) |
+| WEB-T | OOM | 42.5 | 125.6 | 33.7 (57.2) |
+| OK-G | OOM | 22.8 | 109.9 | 17.2 (55.6) |
+
+Native is the fastest on the five inputs where the clique expansion does not fit; on the two small ones the clique
+expansion (and on MAG-H sparse LA) is faster. BFS memory: native stores the same arrays as the star expansion (both
+sides of the incidence), so their peaks are within 5%; sparse LA, which stores H and H^T without the extra per-side
+arrays, peaks 15-23% lower on the large inputs.
+
 ## Fig. 3: s-connected components (`run_scc.sh`)
 
 Fig. 3 of the paper uses s-connected components of the hyperedges (two hyperedges are adjacent when they share at
@@ -109,7 +147,11 @@ STRAT_HYPERGRAPHS=/data/hypergraphs benchmark/sc27/strategies/run_scc.sh
 - OOM: `s_line_cc` refuses an s-line graph larger than one device allocation and reports its edge count;
   `spla_scc` reports the nonzeros of C when cuSPARSE got that far, otherwise the bound sum_v deg(v)^2. `projected_mb`
   is the CSR the strategy would need (s-line graph: offsets + 2 x (index + value) per edge; C: index + value).
-- The native strategy's memory includes the s-overlap operator's partition pools, sized up to
-  `overlap::Config::pool_memory_fraction` (40%) of the device memory when the input has very large hyperedges.
+- The native strategy's memory is mostly the s-overlap operator's partition pools, a budget set by
+  `overlap::Config::pool_memory_fraction` (default 40% of the device memory). Fig. 3 runs native with 10%
+  (`SCC_NATIVE_ARGS=--pool-fraction 0.1`, one setting for every input). `results/v100s-scc/native_pool_sweep_s2.csv`
+  has the sweep behind that choice (s = 2): 10% halves the peak memory of the large inputs (17-20 GB -> 7-11 GB) at the
+  same speed on com-friendster, com-orkut and livejournal, 10% slower on web and 40% slower on orkut-group; smaller
+  budgets cost more time.
 - `raw.csv` columns: `strategy,algorithm,input,run,time_ms,peak_mem_mb,status,components,nontrivial,projected_mb`,
   with `algorithm` = `scc-s<s>`. Results used in the paper: `results/v100s-scc/`.

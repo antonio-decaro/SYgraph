@@ -1,0 +1,8 @@
+input,alias,description,vertices,hyperedges,pins,pins_label
+coauth-MAG-History,MAG-H,"co-authorship (MAG, History)",1034876,1813147,2398702,2.4M
+coauth-DBLP,DBLP,co-authorship (DBLP),1930378,3700681,10326773,10.3M
+com-friendster,FS-C,Friendster communities,7944949,1620991,23479217,23.5M
+com-orkut,OK-C,Orkut communities,2322299,15301901,107080530,107M
+livejournal,LJ-G,LiveJournal group memberships,3201203,7489073,112307385,112M
+web,WEB-T,web trackers,27665730,12756244,140613762,141M
+orkut-group,OK-G,Orkut group memberships,2783196,8730857,327037487,327M
