@@ -142,7 +142,7 @@ BfsResult host_bfs(const Incidence& h, uint32_t source) {
 }
 
 void usage() {
-  std::cerr << "usage: hg_expand <hypergraph.hgr|.bin> --stats out.json [--star star.bin] [--clique clique.bin] [--source s]\n"
+  std::cerr << "usage: hg_expand <hypergraph.hgr|.bin> --stats out.json [--star star.bin] [--clique clique.bin] [--hygra prefix] [--source s]\n"
                "                 [--gpu-bytes B] [--max-count-work W]\n";
 }
 
@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     usage();
     return 2;
   }
-  std::string input = argv[1], stats_path, star_path, clique_path;
+  std::string input = argv[1], stats_path, star_path, clique_path, hygra_prefix;
   uint32_t source = 0;
   uint64_t gpu_bytes = 32ULL << 30;
   double max_count_work = 2e12; // pin visits allowed to count the deduplicated clique edges
@@ -170,6 +170,8 @@ int main(int argc, char** argv) {
       stats_path = val();
     } else if (a == "--star") {
       star_path = val();
+    } else if (a == "--hygra") {
+      hygra_prefix = val();
     } else if (a == "--clique") {
       clique_path = val();
     } else if (a == "--source") {
@@ -192,6 +194,23 @@ int main(int argc, char** argv) {
   Incidence h = readInput(input);
   const uint64_t pins = h.vidx.size();
   std::cerr << "[*] " << input << ": " << h.n << " vertices, " << h.m << " hyperedges, " << pins << " pins (" << seconds_since(t0) << " s)\n";
+
+  // Hygra's binary hypergraph: <prefix>.config holds "nv mv nh mh"; .vidx/.hidx the 32-bit offsets of the vertex and
+  // hyperedge sides, .vadj/.hadj their 32-bit adjacencies (Hygra built without -DLONG/-DEDGELONG).
+  if (!hygra_prefix.empty()) {
+    auto t = std::chrono::steady_clock::now();
+    auto put = [&](const std::string& ext, const uint32_t* data, size_t count) {
+      std::ofstream out(hygra_prefix + ext, std::ios::binary);
+      out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(count * sizeof(uint32_t)));
+      if (!out) { std::cerr << "cannot write " << hygra_prefix << ext << "\n"; std::exit(1); }
+    };
+    std::ofstream(hygra_prefix + ".config") << h.n << " " << pins << " " << h.m << " " << pins << "\n";
+    put(".vidx", h.vptr.data(), h.n);
+    put(".vadj", h.vidx.data(), pins);
+    put(".hidx", h.eptr.data(), h.m);
+    put(".hadj", h.eidx.data(), pins);
+    std::cerr << "[*] Hygra binary written to " << hygra_prefix << ".* (" << seconds_since(t) << " s)\n";
+  }
 
   uint64_t max_card = 0;
   double sum_sq = 0, upper = 0; // as doubles: they can exceed 2^64 on skewed inputs

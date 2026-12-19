@@ -1,0 +1,7 @@
+Native hypergraph frameworks on the CPU (run_cpu_native.sh), host of the V100S runs.
+- Hygra BFS: 5 timed rounds per input after one untimed call; reached vertices equal the host reference on all 7.
+- NWHypergraph s=2 CC: time = s-line graph construction + CC; non-trivial component counts equal ours on the 5 that
+  finished.
+- web s=2: killed when its resident set passed the 160 GB cap (host has 187 GB), after 29 min; recorded as oom.
+- orkut-group s=2: killed at the 30 min limit (s-line construction alone took 536 s; 106 GB resident at the kill);
+  recorded as timeout.
