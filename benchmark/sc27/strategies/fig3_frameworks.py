@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Fig. 3 (v2): BFS (s = 1) and s-BFS (s = 2) on the four large inputs, every strategy by several frameworks, GPU and
+"""Fig. 3 (v2): BFS (s = 1) and s-BFS (s = 2) on DBLP and the four large inputs, every strategy by several frameworks, GPU and
 CPU (data: run_frameworks.sh, results/v100s-sbfs/raw.csv; see README.md, section "Fig. 3 (v2)").
 
 Per input: GPU bars, a dotted line, then the CPU bars (hatched). One hue per strategy (clique, star / s-line, sparse
 LA, native), one shade per framework. Time to solution is stacked on a log axis: compute (solid) under conversion
-(light). Peak memory below (GPU memory for GPU bars, resident set for CPU bars). OOM / timeout / n/a are marked; an OOM
-with a projected size is drawn hollow in the memory panel. Our GPU native implementation is left out (SHOW_OURS).
+(light). Peak memory below (GPU memory for GPU bars, resident set for CPU bars). OOM and timeout runs are hollow hatched bars labelled on top (memory: the projected size, else the device limit; for a timeout, the resident set at the kill); n/a is a marker.
+Our GPU native implementation is left out (SHOW_OURS).
 
 The setup (dataset aliases, pins, save()) follows the first cell of ../sc27_plots.ipynb; the cells below are meant to
 replace the notebook's Fig. 3 section once that is agreed.
@@ -30,7 +30,7 @@ FIGURES = SC27_DIR / "figures"
 FIGURES.mkdir(exist_ok=True)
 sns.set_theme(context="paper", style="whitegrid", font_scale=1.1)
 plt.rcParams.update({"pdf.fonttype": 42, "ps.fonttype": 42, "savefig.bbox": "tight", "savefig.dpi": 300})
-DATASETS = pd.DataFrame([("com-orkut", "OK-C"), ("livejournal", "LJ-G"), ("web", "WEB-T"), ("orkut-group", "OK-G")],
+DATASETS = pd.DataFrame([("coauth-DBLP", "DBLP"), ("com-orkut", "OK-C"), ("livejournal", "LJ-G"), ("web", "WEB-T"), ("orkut-group", "OK-G")],
                         columns=["input", "alias"])
 _stats = SC27_DIR / "strategies" / "results" / "v100s" / "stats"
 DATASETS["pins"] = [json.load(open(_stats / f"{g}.stats.json"))["pins"] for g in DATASETS["input"]]
@@ -56,7 +56,7 @@ def load(path):
 
 RESULTS = SC27_DIR / "strategies" / "results"
 FIG3_RAW = Path(os.environ.get("FIG3_RAW", RESULTS / "v100s-sbfs" / "raw.csv"))
-FIG3_INPUTS = ["com-orkut", "livejournal", "web", "orkut-group"]  # the large inputs only
+FIG3_INPUTS = ["coauth-DBLP", "com-orkut", "livejournal", "web", "orkut-group"]  # DBLP: the one where clique expansion fits
 FIG3_TIMEOUT_MS = 30 * 60 * 1000  # run_frameworks.sh kills a run after 30 minutes
 SHOW_OURS = False  # our GPU native implementation (SYgraph) is kept for the evaluation, not shown in Fig. 3
 raw3 = load(FIG3_RAW)
@@ -72,9 +72,11 @@ STRATEGY_NAME = {"clique": "Clique exp.", "star": "Star exp. / s-line", "spla": 
 FRAMEWORK_NAME = {"-": "", "sygraph": "SYgraph", "gunrock": "Gunrock", "cugraph": "cuGraph", "cusparse": "cuSPARSE",
                   "gapbs": "GAPBS", "ligra": "Ligra", "graphblas": "GraphBLAS", "hygra": "Hygra", "nwhypergraph": "NWHypergraph"}
 BARS = [  # (strategy, framework, device) in plotting order: GPU first, then CPU
-    ("clique", "-", "gpu"), ("star", "sygraph", "gpu"), ("star", "gunrock", "gpu"), ("star", "cugraph", "gpu"),
+    ("clique", "sygraph", "gpu"), ("clique", "gunrock", "gpu"), ("clique", "cugraph", "gpu"),
+    ("clique", "-", "gpu"),  # s-BFS: not expressible on the clique expansion (n/a marker)
+    ("star", "sygraph", "gpu"), ("star", "gunrock", "gpu"), ("star", "cugraph", "gpu"),
     ("spla", "cusparse", "gpu"), ("native", "sygraph", "gpu"),
-    ("clique", "-", "cpu"), ("star", "gapbs", "cpu"), ("star", "ligra", "cpu"), ("spla", "graphblas", "cpu"),
+    ("clique", "gapbs", "cpu"), ("clique", "ligra", "cpu"), ("clique", "-", "cpu"), ("star", "gapbs", "cpu"), ("star", "ligra", "cpu"), ("spla", "graphblas", "cpu"),
     ("native", "hygra", "cpu"), ("native", "nwhypergraph", "cpu"),
 ]
 PANELS3 = [("bfs", "BFS (s = 1)"), ("sbfs-s2", "s-BFS (s = 2)")]
@@ -95,6 +97,7 @@ def summarize3(group):
     for col in ["conversion_ms", "compute_ms", "peak_mem_mb", "reached"]:
         out[col] = ok[col].median() if len(ok) else np.nan
     out["projected_mb"] = group["projected_mb"].max()
+    out["peak_mem_at_kill_mb"] = group["peak_mem_mb"].max() if status == "timeout" else np.nan
     return pd.Series(out)
 
 
@@ -136,16 +139,27 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import FixedLocator, NullLocator
 
-STATUS_MARK = {  # runs that did not finish: a marker at the foot of their slot (explained in the legend)
-    "oom": dict(marker="X", color="#c0392b", label="OOM (out of memory)"),
+FAILED = {  # runs that did not finish: a hollow bar in the strategy colour, hatched, its label on top
+    "oom": dict(hatch="xxxx", color="#c0392b", text="OOM", label="OOM: out of memory (memory: projected size)"),
+    "timeout": dict(hatch="....", color="#c0392b", text="TO", label="TO: timeout (30 min; memory: at the kill)"),
+}
+STATUS_MARK = {  # no bar: a marker at the foot of the slot
     "timeout": dict(marker="v", color="black", label="Timeout (30 min)"),
     "n/a": dict(marker="o", color="#9e9e9e", mfc="white", label="n/a (not expressible)"),
     "error": dict(marker="*", color="black", label="Error"),
     "invalid": dict(marker="*", color="black", label="Invalid"),
 }
-TIME_TICKS = [(1, "1 ms"), (10, "10 ms"), (100, "100 ms"), (1e3, "1 s"), (1e4, "10 s"), (1e5, "100 s"), (6e5, "10 min")]
+TIME_TICKS = [(1, "1 ms"), (10, "10 ms"), (100, "100 ms"), (1e3, "1 s"), (1e4, "10 s"), (1e5, "100 s"), (6e5, "10 min"), (3.6e6, "1 h")]
 MEM_TICKS = [(100, "100 MB"), (1024, "1 GB"), (10 * 1024, "10 GB"), (100 * 1024, "100 GB"), (1024**2, "1 TB"),
              (10 * 1024**2, "10 TB"), (100 * 1024**2, "100 TB"), (1024**3, "1 PB")]
+
+
+def failed_bar(ax, x, top, floor, slot, c, status):
+    """Hollow bar from the floor to `top` (light strategy colour, red hatching, strategy-colour outline), label on top."""
+    f = FAILED[status]
+    ax.bar(x, top - floor, bottom=floor, width=slot, facecolor=(*c[:3], 0.18), edgecolor=f["color"], lw=0, hatch=f["hatch"])
+    ax.bar(x, top - floor, bottom=floor, width=slot, facecolor="none", edgecolor=c, lw=0.9)
+    ax.text(x, top * 1.25, f["text"], rotation=90, ha="center", va="bottom", fontsize=6, color=f["color"], fontweight="bold")
 
 
 def set_ticks(ax, ticks):
@@ -180,10 +194,18 @@ for col, (algo, title) in enumerate(PANELS3):
                                    edgecolor="black", lw=0.4, hatch=hatch)
                     else:
                         ax.bar(x, r["peak_mem_mb"] - floor, bottom=floor, width=slot, color=c, edgecolor="black", lw=0.4, hatch=hatch)
+                elif r["status"] in FAILED:
+                    if row == 0:  # never finished: up to the timeout line
+                        top = FIG3_TIMEOUT_MS
+                    elif r["status"] == "timeout":  # resident set when it was killed
+                        top = r["peak_mem_at_kill_mb"]
+                    elif pd.notna(r["projected_mb"]):  # the size it would have needed
+                        top = r["projected_mb"]
+                    else:  # what it ran out of
+                        top = GPU_MEM_MB if d == "gpu" else 160 * 1024
+                    failed_bar(ax, x, top, floor, slot, c, r["status"])
+                    seen.add(r["status"])
                 else:
-                    if row == 1 and r["status"] == "oom" and pd.notna(r["projected_mb"]):
-                        ax.bar(x, r["projected_mb"] - floor, bottom=floor, width=slot, facecolor="white", edgecolor=c, lw=0.8, hatch="xx")
-                        seen.add("projected")
                     m = STATUS_MARK.get(r["status"], STATUS_MARK["error"])
                     ax.plot([x], [floor * 1.6], ls="none", marker=m["marker"], color=m["color"], mfc=m.get("mfc", m["color"]),
                             mec=m["color"], ms=5, clip_on=False, zorder=5)
@@ -192,14 +214,14 @@ for col, (algo, title) in enumerate(PANELS3):
                 ax.axvline(gi + 0.5, color="#bbbbbb", lw=0.6)
             ax.axvline(xpos(gi, n_gpu, n_gpu, slot) - slot * 0.8, color="black", lw=0.6, ls=":")  # GPU | CPU
         if row == 0:
-            ax.set_ylim(floor, FIG3_TIMEOUT_MS * 3)
+            ax.set_ylim(floor, FIG3_TIMEOUT_MS * 40)
             set_ticks(ax, TIME_TICKS)
             ax.axhline(FIG3_TIMEOUT_MS, color="black", lw=0.6, ls="--")
-            ax.text(len(order) - 0.55, FIG3_TIMEOUT_MS * 1.15, "30 min timeout", fontsize=7, va="bottom", ha="right")
+            ax.text(-0.45, FIG3_TIMEOUT_MS * 0.8, "30 min timeout", fontsize=7, va="top", ha="left")
             ax.set_title(title)
             ax.set_ylabel("Time to solution" if col == 0 else "")
         else:
-            ax.set_ylim(floor, 4 * 1024**3)
+            ax.set_ylim(floor, 60 * 1024**3)
             set_ticks(ax, MEM_TICKS)
             ax.axhline(GPU_MEM_MB, color="black", lw=0.8, ls="--")
             ax.text(-0.45, GPU_MEM_MB * 1.2, "32 GB (GPU bars)", fontsize=7, va="bottom")
@@ -208,6 +230,10 @@ for col, (algo, title) in enumerate(PANELS3):
             ax.set_ylabel("Peak memory" if col == 0 else "")
         ax.grid(axis="x", visible=False)
     axes[1, col].set_xticks(range(len(order)), [f"{ALIAS[g]}\n{DATASETS.set_index('input').loc[g, 'pins_label']} pins" for g in order])
+    # Arrow under the x axis: inputs are ordered by size.
+    axes[1, col].annotate("", xy=(0.98, -0.30), xytext=(0.02, -0.30), xycoords="axes fraction",
+                          arrowprops=dict(arrowstyle="->", color="black", lw=0.8))
+    axes[1, col].text(0.5, -0.36, "Increasing size (pins)", transform=axes[1, col].transAxes, ha="center", va="top", fontsize=9)
 
 # Legend: one column per strategy (its GPU frameworks, then its CPU ones), then a key column.
 blank = Patch(visible=False)
@@ -215,17 +241,18 @@ columns = []
 for strategy in STRATEGY_NAME:
     entries = [(blank, STRATEGY_NAME[strategy])]
     for s, f, d in bars:
-        if s == strategy:
+        if s == strategy and f != "-":
             entries.append((Patch(facecolor=bar_color(s, f), edgecolor="black", lw=0.4, hatch="////" if d == "cpu" else None),
                             (FRAMEWORK_NAME[f] + " " if f != "-" else "") + f"({d.upper()})"))
     columns.append(entries)
 key = [(blank, "Key"), (Patch(facecolor="#808080", edgecolor="black", lw=0.4), "compute"),
        (Patch(facecolor="#808080", alpha=0.35, edgecolor="black", lw=0.4), "conversion (stacked)"),
        (Patch(facecolor="white", edgecolor="black", lw=0.4, hatch="////"), "CPU (right of the dotted line)")]
-if "projected" in seen:
-    key.append((Patch(facecolor="white", edgecolor="#505050", hatch="xx", lw=0.8), "projected size (OOM)"))
-for st, m in STATUS_MARK.items():
+for st, f in FAILED.items():
     if st in seen:
+        key.append((Patch(facecolor=(0.5, 0.5, 0.5, 0.18), edgecolor=f["color"], hatch=f["hatch"], lw=0), f["label"]))
+for st, m in STATUS_MARK.items():
+    if st in seen and st not in FAILED:
         key.append((Line2D([], [], ls="none", marker=m["marker"], color=m["color"], mfc=m.get("mfc", m["color"]), ms=6), m["label"]))
 columns.append(key)
 nrows = max(len(c) for c in columns)
@@ -242,7 +269,7 @@ for t in leg.get_texts():
         t.set_fontweight("bold")
 fig.tight_layout()
 plotted = fig3[["algorithm", "input", "alias", "pins", "strategy", "framework", "device", "label", "status", "runs_ok", "conversion_ms",
-                "compute_ms", "total_ms", "conversion_share", "peak_mem_mb", "memory", "projected_mb", "reached", "total_vs_best_gpu"]]
+                "compute_ms", "total_ms", "conversion_share", "peak_mem_mb", "memory", "projected_mb", "peak_mem_at_kill_mb", "reached", "total_vs_best_gpu"]]
 save(fig, plotted, "strategies")
 
 

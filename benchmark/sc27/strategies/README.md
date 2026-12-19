@@ -198,12 +198,12 @@ benchmark/sc27/strategies/run_cpu_native.sh   # clones and builds both in ~/ext 
 ## Fig. 3 (v2): BFS and s-BFS by every framework (`run_frameworks.sh`)
 
 The second version of Fig. 3 runs the same algorithm in both panels, BFS (s = 1) and s-BFS (s = 2: two hyperedges are
-adjacent when they share at least two vertices), on the four large inputs only (OK-C, LJ-G, WEB-T, OK-G), and runs
+adjacent when they share at least two vertices), on the four large inputs (OK-C, LJ-G, WEB-T, OK-G) plus DBLP, the one input where the clique expansion fits, and runs
 every strategy with several frameworks, on the GPU and on the CPU:
 
 | Strategy | Framework | Device | s = 1 | s = 2 |
 |---|---|---|---|---|
-| clique | - | both | not built: larger than both memories (`hg_expand` projection) | n/a |
+| clique | SYgraph, Gunrock, cuGraph / GAPBS, Ligra | GPU / CPU | `--clique` (clique expansion built from the incidence, timed as conversion); OOM on the large inputs (`hg_expand` projection) | n/a |
 | star / s-line | SYgraph | GPU | `bfs` on the star expansion | `s_line_cc --algo bfs`: s-line graph built on the GPU |
 | star / s-line | Gunrock (essentials) | GPU | `gunrock_bfs.cu` | same, on the s-line graph |
 | star / s-line | cuGraph (pylibcugraph) | GPU | `graph_export.cpp` + `cugraph_bfs.py` | same |

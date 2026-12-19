@@ -5,7 +5,8 @@
 # the peak resident set for CPU runs (host_mem.py, killed above CPU_LIMIT_GB). See README.md, section "Fig. 3 (v2)".
 #
 #   strategy  framework     device  s = 1 (BFS from vertex 0)          s = 2 (s-BFS from hyperedge 0)
-#   clique    -             both    not built: the CSR exceeds both memories (projection from hg_expand)    n/a
+#   clique    sygraph, gunrock, cugraph (gpu), gapbs, ligra (cpu): BFS on the clique expansion when it fits (small
+#             inputs; otherwise one oom row per framework with the hg_expand projection)                 s = 2: n/a
 #   star      sygraph       gpu     bfs on the star expansion          s_line_cc --algo bfs (s-line graph built on GPU)
 #   star      gunrock       gpu     gunrock_bfs (graph built on the host, uploaded)
 #   star      cugraph       gpu     graph_export + cugraph_bfs.py (pylibcugraph)
@@ -126,6 +127,7 @@ status_of() { # exit code and output -> ok|oom|timeout|error
   fi
 }
 
+declare -A SBFS_SOURCES=([coauth-DBLP]=22 [coauth-MAG-History]=618)
 declare -A EXPECT=() # input/s/kind -> reached count; kind: v (vertices), vh (vertices + hyperedges), h (hyperedges)
 declare -A HOSTBUILD=() # input/s -> host graph build time (ms) of graph_export, added to SYgraph's star conversion
 
@@ -161,6 +163,10 @@ config() {
     conv=$(num 'Conversion Time: ' "$OUT")
     comp=$(num 'Compute Time: ' "$OUT")
     case $strategy/$fw/$s in
+      clique/sygraph/1) comp=$(num 'Total Host Time: ' "$OUT")
+        [[ -n $conv && -n ${CLIQUE_BUILD:-} ]] && conv=$($PYTHON -c "print(round($conv + $CLIQUE_BUILD, 3))") ;;
+      clique/cugraph/1) local upc; upc=$(num 'Upload Time: ' "$OUT")
+        [[ -n $upc && -n ${CLIQUE_BUILD:-} ]] && conv=$($PYTHON -c "print(round($upc + $CLIQUE_BUILD, 3))") ;;
       star/sygraph/1) comp=$(num 'Total Host Time: ' "$OUT")
         [[ -n $conv && -n ${HOSTBUILD[$g/1]:-} ]] && conv=$($PYTHON -c "print(round($conv + ${HOSTBUILD[$g/1]}, 3))") ;;
       spla/cusparse/1) comp=$(num 'Algorithm Time: ' "$OUT") ;;
@@ -177,7 +183,7 @@ config() {
       native/sygraph/1) reached=$(num 'reached vertices: ' "$OUT") ;;
       spla/cusparse/1) reached=$(num 'reached vertices: ' "$OUT") ;;
       native/hygra/*) reached=$(num 'Reached vertices: ' "$OUT") ;;
-      star/sygraph/1) reached=$(grep -oP 'Reached vertices: \K[0-9]+' <<<"$OUT" | tail -1) ;;
+      star/sygraph/1 | clique/sygraph/1) reached=$(grep -oP 'Reached vertices: \K[0-9]+' <<<"$OUT" | tail -1) ;;
       native/nwhypergraph/*) reached=$(grep -oP '^Reached: \K[0-9]+' <<<"$OUT" | tail -1) ;;
       *) reached=$(grep -oP '(^Reached: |reached hyperedges: )\K[0-9]+' <<<"$OUT" | tail -1) ;;
     esac
@@ -250,8 +256,24 @@ run_input() {
     local cl
     # exact deduplicated size when hg_expand counted it (-1: too expensive to count), otherwise the upper bound
     cl=$($PYTHON -c "import json,sys; d = json.load(open(sys.argv[1])); b = d.get('clique_csr_bytes', -1); print(round((b if b > 0 else d['clique_csr_bytes_upper_bound']) / 2**20, 1))" "$STRAT_EXPANDED/$g.stats.json")
-    selected clique - && { record clique - gpu bfs "$g" 0 "" "" "" oom "" "$cl"; record clique - cpu bfs "$g" 0 "" "" "" oom "" "$cl"; }
     local src=0 r=$FW_RUNS
+    if [[ $(stat_of "$g" clique_status) == ok ]]; then
+      # the clique expansion fits (small inputs): the graph frameworks run on it, as on the star expansion
+      run_one cpu "$FW_OUT/logs/export-clique-$g.log" "$TOOLS/graph_export" "$f" "$SHM/sc27-$g-clique" -s 1 --clique --max-gb "$GPU_GRAPH_GB"
+      HOSTBUILD[$g/clique]=$(num 'Conversion Time: ' "$OUT")
+      CLIQUE_BUILD=${HOSTBUILD[$g/clique]} config clique sygraph gpu 1 "$g" v 1 "$SYGRAPH_BIN/bfs" -b "$STRAT_EXPANDED/$g.clique.bin" -s $src --advance hybrid
+      config clique gunrock gpu 1 "$g" v 0 "$TOOLS/gunrock_bfs" "$f" -s 1 --clique --source $src -r "$r"
+      CLIQUE_BUILD=${HOSTBUILD[$g/clique]} config clique cugraph gpu 1 "$g" v 0 "$CUGRAPH_PY" "$HERE/cugraph_bfs.py" "$SHM/sc27-$g-clique" --source $src -r "$r"
+      rm -f "$SHM/sc27-$g-clique".*
+      config clique gapbs cpu 1 "$g" v 0 "$TOOLS/gapbs_bfs" "$f" -s 1 --clique --source $src -r "$r"
+      config clique ligra cpu 1 "$g" v 0 "$TOOLS/ligra_bfs" "$f" -s 1 --clique --source $src -r "$r"
+    else
+      # not built: larger than both memories; one oom row per framework, with the projected size
+      local fw dev
+      for fw in sygraph/gpu gunrock/gpu cugraph/gpu gapbs/cpu ligra/cpu; do
+        selected clique "${fw%/*}" && record clique "${fw%/*}" "${fw#*/}" bfs "$g" 0 "" "" "" oom "" "$cl"
+      done
+    fi
     config native sygraph gpu 1 "$g" v 0 "$SYGRAPH_BIN/hyper_bfs" "$f" -s $src --advance hybrid -r "$r"
     # host star build, timed once by graph_export (also the input of cuGraph)
     run_one cpu "$FW_OUT/logs/export-s1-$g.log" "$TOOLS/graph_export" "$f" "$SHM/sc27-$g-s1" -s 1 --max-gb "$GPU_GRAPH_GB"
@@ -266,8 +288,9 @@ run_input() {
     config star ligra cpu 1 "$g" vh 0 "$TOOLS/ligra_bfs" "$f" -s 1 --source $src -r "$r"
     config spla graphblas cpu 1 "$g" vh 0 "$TOOLS/grb_bfs" "$f" -s 1 --source $src -r "$r"
   else
-    # s-BFS from hyperedge 0: the smallest id of the largest s = 2 component on all four inputs (s_line --algo scc).
-    local src=0 r=$FW_RUNS e m
+    # s-BFS source: the smallest hyperedge id of the largest s = 2 component (s_line --algo scc prints it): hyperedge 0
+    # on the four large inputs, 22 on coauth-DBLP.
+    local src=${SBFS_SOURCES[$g]:-0} r=$FW_RUNS e m
     selected clique - && { record clique - gpu "sbfs-s$s" "$g" 0 "" "" "" n/a "" ""; record clique - cpu "sbfs-s$s" "$g" 0 "" "" "" n/a "" ""; }
     config native sygraph gpu "$s" "$g" h 0 "$SYGRAPH_BIN/s_line" "$f" -s "$s" --algo sbfs --source $src -r "$r" $SLINE_NATIVE_ARGS
     # s-line graph size (undirected edges), counted on the GPU, decides which host-built graphs fit their budget

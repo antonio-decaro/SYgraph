@@ -18,3 +18,10 @@ Fig. 3 (v2): BFS (s = 1) and s-BFS (s = 2) on OK-C, LJ-G, WEB-T, OK-G, every str
   conversion/compute prints added to the examples, s_line_cc --algo bfs. native/sygraph is not plotted in Fig. 3.
 - SYgraph's device build from host memory is slow (1.8-5.2 s at s = 1, against 0.7-1.8 s for Gunrock including the
   host build of the expansion), and its host transpose of the incidence (excluded, 0.75 s on DBLP) is serial.
+- Added afterwards (same day, same script and settings, FW_INPUTS=coauth-DBLP, fw-v100s-dblp): coauth-DBLP (DBLP,
+  10.3M pins), the smaller input where the clique expansion fits. Its clique BFS runs with SYgraph (clique.bin),
+  Gunrock, cuGraph (GPU), GAPBS and Ligra (CPU) on the clique expansion built from the incidence (host_graph.hpp
+  --clique: the 1-line graph of the dual). s-BFS source: hyperedge 22 (largest s = 2 component). Every run reached
+  the same nodes (1,659,954 vertices / 5,123,290 star nodes at s = 1; 1,616,432 hyperedges at s = 2).
+- With that, the clique rows of the large inputs were rewritten from one "-" row per device to one oom row per
+  clique framework (same projected_mb), as run_frameworks.sh now records them.

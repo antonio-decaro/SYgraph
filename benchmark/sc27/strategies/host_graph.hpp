@@ -8,6 +8,8 @@
 //                   dense counter and a touched list per thread (the CPU baseline of ../../s_overlap/cpu_sline.cpp):
 //                   count the row lengths, then fill. The count pass gives the size: above `max_bytes` the graph is
 //                   not built and SLineTooLarge carries the directed edge count.
+//   clique expansion (--clique, s = 1): n nodes, u - v when they share a hyperedge: the 1-line graph of the dual
+//                   hypergraph (vertices and hyperedges swapped), built by the same two passes.
 #pragma once
 
 #include "../../s_overlap/hgr.hpp"
@@ -131,12 +133,13 @@ struct DriverArgs {
   uint64_t source = 0;
   int runs = 5;
   bool check = false;
+  bool clique = false;
   double max_gb = 150;
 };
 
 inline DriverArgs parseDriverArgs(int argc, char** argv) {
   DriverArgs a;
-  if (argc < 2) { throw std::runtime_error("usage: <hypergraph> [-s s] [--source x] [-r runs] [-c] [--max-gb g]"); }
+  if (argc < 2) { throw std::runtime_error("usage: <hypergraph> [-s s] [--clique] [--source x] [-r runs] [-c] [--max-gb g]"); }
   a.path = argv[1];
   for (int i = 2; i < argc; ++i) {
     std::string o = argv[i];
@@ -150,6 +153,8 @@ inline DriverArgs parseDriverArgs(int argc, char** argv) {
       a.source = std::stoull(val());
     } else if (o == "-r") {
       a.runs = std::stoi(val());
+    } else if (o == "--clique") {
+      a.clique = true;
     } else if (o == "-c") {
       a.check = true;
     } else if (o == "--max-gb") {
@@ -166,8 +171,25 @@ inline DriverArgs parseDriverArgs(int argc, char** argv) {
 inline bool buildStrategyGraph(const DriverArgs& a, HostCsr& g, double& conversion_ms, uint64_t& source_node) {
   const Incidence h = readInput(a.path);
   std::printf("[*] %u vertices, %u hyperedges, %zu pins, s = %u, threads %d\n", h.n, h.m, h.eidx.size(), a.s, omp_get_max_threads());
+  Incidence dual; // the hypergraph with vertices and hyperedges swapped (clique expansion), copied before the timer
+  if (a.s <= 1 && a.clique) {
+    dual.n = h.m;
+    dual.m = h.n;
+    dual.eptr = h.vptr;
+    dual.eidx = h.vidx;
+    dual.vptr = h.eptr;
+    dual.vidx = h.eidx;
+  }
   auto t0 = std::chrono::steady_clock::now();
-  if (a.s <= 1) {
+  if (a.s <= 1 && a.clique) {
+    try {
+      g = sLineGraph(dual, 1, static_cast<uint64_t>(a.max_gb * (1ull << 30)));
+    } catch (const SLineTooLarge& e) {
+      std::printf("Projected clique edges: %llu\nOOM: clique expansion over %.0f GB\n", static_cast<unsigned long long>(e.directed_edges / 2), a.max_gb);
+      return false;
+    }
+    source_node = a.source; // vertex v is node v
+  } else if (a.s <= 1) {
     g = starExpansion(h);
     source_node = a.source; // vertex v is node v
   } else {
