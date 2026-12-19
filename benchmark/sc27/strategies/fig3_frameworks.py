@@ -4,7 +4,7 @@ CPU (data: run_frameworks.sh, results/v100s-sbfs/raw.csv; see README.md, section
 
 Per input: GPU bars, a dotted line, then the CPU bars (hatched). One hue per strategy (clique, star / s-line, sparse
 LA, native), one shade per framework. Time to solution is stacked on a log axis: compute (solid) under conversion
-(light). Peak memory below (GPU memory for GPU bars, resident set for CPU bars). OOM and timeout runs are hollow bars hatched in their own colour, labelled on top, capped at the timeout (time) and at the device memory (memory; projected sizes are in the CSV only); every panel has the same slots, a run that does not exist is an n/a dot. Sized for a 7 in figure*.
+(light). Peak memory below (GPU memory for GPU bars, resident set for CPU bars). OOM and timeout runs are hollow bars hatched in their own colour, labelled on top, capped at the timeout (time) and at the device memory (memory; projected sizes are in the CSV only); every panel has the same slots, a run that does not exist is an n/a dot. Sized for a 7 in wide figure* strip (legend: a row per strategy, then the key).
 Our GPU native implementation is left out (SHOW_OURS).
 
 The setup (dataset aliases, pins, save()) follows the first cell of ../sc27_plots.ipynb; the cells below are meant to
@@ -141,7 +141,7 @@ from matplotlib.ticker import FixedLocator, NullLocator
 
 FAILED = {  # runs that did not finish: a hollow bar in the strategy colour, hatched, its label on top
     "oom": dict(hatch="xxxx", text="OOM", label="OOM: out of memory"),
-    "timeout": dict(hatch="....", text="TO", label="TO: timeout (30 min)"),
+    "timeout": dict(hatch="....", text="TO", label="TO: timeout"),
 }
 STATUS_MARK = {  # no bar: a marker at the foot of the slot
     "timeout": dict(marker="v", color="black", label="Timeout (30 min)"),
@@ -189,7 +189,7 @@ def set_ticks(ax, ticks):
 sns.set_theme(context="paper", style="whitegrid", rc={"font.size": 7, "axes.titlesize": 8, "axes.labelsize": 7, "xtick.labelsize": 6,
               "ytick.labelsize": 6, "legend.fontsize": 6, "axes.linewidth": 0.6, "grid.linewidth": 0.4, "hatch.linewidth": 0.4,
               "xtick.major.pad": 2, "ytick.major.pad": 1})
-fig, axes = plt.subplots(2, len(PANELS3), figsize=(7.0, 4.0), sharex=True, squeeze=False)
+fig, axes = plt.subplots(2, len(PANELS3), figsize=(7.16, 3.0), sharex=True, squeeze=False)
 lw = 0.25
 seen = set()
 for col, (algo, title) in enumerate(PANELS3):
@@ -248,13 +248,13 @@ for col, (algo, title) in enumerate(PANELS3):
             ax.text(-0.47, HOST_CAP_MB * 1.15, "160 GB host cap", fontsize=5, va="bottom")
             ax.set_ylabel("Peak memory" if col == 0 else "")
         ax.grid(axis="x", visible=False)
-    axes[1, col].set_xticks(range(len(order)), [f"{ALIAS[g]}\n{DATASETS.set_index('input').loc[g, 'pins_label']} pins" for g in order])
+    axes[1, col].set_xticks(range(len(order)), [f"{ALIAS[g]}\n{DATASETS.set_index('input').loc[g, 'pins_label']}" for g in order])
     # Arrow under the x axis: inputs are ordered by size.
-    axes[1, col].annotate("", xy=(0.98, -0.27), xytext=(0.02, -0.27), xycoords="axes fraction",
+    axes[1, col].annotate("", xy=(0.98, -0.30), xytext=(0.02, -0.30), xycoords="axes fraction",
                           arrowprops=dict(arrowstyle="->", color="black", lw=0.6))
-    axes[1, col].text(0.5, -0.31, "Increasing size (pins)", transform=axes[1, col].transAxes, ha="center", va="top", fontsize=6.5)
+    axes[1, col].text(0.5, -0.33, "Increasing size (pins)", transform=axes[1, col].transAxes, ha="center", va="top", fontsize=6.5)
 
-# Legend: one column per strategy (its GPU frameworks, then its CPU ones), then a key column.
+# Legend, wide and short: one row per strategy (its GPU frameworks, then its CPU ones), then a key row.
 blank = Patch(visible=False)
 columns = []
 for strategy in STRATEGY_NAME:
@@ -262,28 +262,30 @@ for strategy in STRATEGY_NAME:
     for s, f, d in bars:
         if s == strategy and f != "-":
             entries.append((Patch(facecolor=bar_color(s, f), edgecolor="black", lw=lw, hatch="////" if d == "cpu" else None),
-                            (FRAMEWORK_NAME[f] + " " if f != "-" else "") + f"({d.upper()})"))
+                            FRAMEWORK_NAME[f]))
     columns.append(entries)
-key = [(blank, "Key"), (Patch(facecolor="#808080", edgecolor="black", lw=lw), "compute"),
-       (Patch(facecolor="#808080", alpha=0.35, edgecolor="black", lw=lw), "conversion (stacked)"),
-       (Patch(facecolor="white", edgecolor="black", lw=lw, hatch="////"), "CPU (right of dotted line)")]
+key = [(Patch(facecolor="#808080", edgecolor="black", lw=lw), "compute"),
+       (Patch(facecolor="#808080", alpha=0.35, edgecolor="black", lw=lw), "conversion (light)"),
+       (Patch(facecolor="white", edgecolor="black", lw=lw, hatch="////"), "CPU run (hatched)")]
 for st, f in FAILED.items():
     if st in seen:
         key.append((Patch(facecolor=(0.5, 0.5, 0.5, 0.15), edgecolor="#606060", hatch=f["hatch"], lw=0.5), f["label"]))
 for st, m in STATUS_MARK.items():
     if st in seen and st not in FAILED:
         key.append((Line2D([], [], ls="none", marker=m["marker"], color=m["color"], mfc=m.get("mfc", m["color"]), ms=3), m["label"]))
-columns.append(key)
-nrows = max(len(c) for c in columns)
+rows = columns
+ncols = max(len(r) for r in rows)
 handles, labels = [], []
-for c in columns:  # matplotlib fills a legend column by column
-    c = c + [(blank, "")] * (nrows - len(c))
-    handles += [h for h, _ in c]
-    labels += [l for _, l in c]
+for j in range(ncols):  # matplotlib fills a legend column by column
+    for r in rows:
+        h, l = r[j] if j < len(r) else (blank, "")
+        handles.append(h)
+        labels.append(l)
 fig.tight_layout(h_pad=0.4, w_pad=0.8)
-leg = fig.legend(handles, labels, loc="lower center", ncol=len(columns), frameon=False, fontsize=6, bbox_to_anchor=(0.5, 0.99),
-                 handlelength=1.4, handleheight=0.8, columnspacing=1.2, labelspacing=0.3)
-heads = {STRATEGY_NAME[s] for s in STRATEGY_NAME} | {"Key"}
+leg_kw = dict(loc="lower center", frameon=False, fontsize=6, handlelength=1.4, handleheight=0.8, columnspacing=1.2, labelspacing=0.25)
+fig.legend([h for h, _ in key], [l for _, l in key], ncol=len(key), bbox_to_anchor=(0.5, 0.975), **leg_kw)
+leg = fig.legend(handles, labels, ncol=ncols, bbox_to_anchor=(0.5, 1.03), **leg_kw)
+heads = {STRATEGY_NAME[s] for s in STRATEGY_NAME}
 for t in leg.get_texts():
     if t.get_text() in heads:
         t.set_fontweight("bold")
