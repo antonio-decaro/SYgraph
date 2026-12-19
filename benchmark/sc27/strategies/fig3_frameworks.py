@@ -2,7 +2,7 @@
 """Fig. 3 (v2): BFS (s = 1) and s-BFS (s = 2) on DBLP and the four large inputs, every strategy by several frameworks, GPU and
 CPU (data: run_frameworks.sh, results/v100s-sbfs/raw.csv; see README.md, section "Fig. 3 (v2)").
 
-Per input: GPU bars, a dotted line, then the CPU bars (hatched). One hue per strategy (clique, star / s-line, sparse
+Per input: bars grouped by strategy, its GPU frameworks then its CPU ones (hatched). One hue per strategy (clique, star / s-line, sparse
 LA, native), one shade per framework. Time to solution is stacked on a log axis: compute (solid) under conversion
 (light). Peak memory below (GPU memory for GPU bars, resident set for CPU bars). OOM and timeout runs are hollow bars hatched in their own colour, labelled on top, capped at the timeout (time) and at the device memory (memory; projected sizes are in the CSV only); every panel has the same slots, a run that does not exist is an n/a dot. Sized for a 7 in wide figure* strip (legend: a row per strategy, then the key).
 Our GPU native implementation is left out (SHOW_OURS).
@@ -71,12 +71,11 @@ STRATEGY_HUE = {"clique": "Purples", "star": "Blues", "spla": "Oranges", "native
 STRATEGY_NAME = {"clique": "Clique exp.", "star": "Star exp. / s-line", "spla": "Sparse LA", "native": "Native hypergraph"}
 FRAMEWORK_NAME = {"-": "", "sygraph": "SYgraph", "gunrock": "Gunrock", "cugraph": "cuGraph", "cusparse": "cuSPARSE",
                   "gapbs": "GAPBS", "ligra": "Ligra", "graphblas": "GraphBLAS", "hygra": "Hygra", "nwhypergraph": "NWHypergraph"}
-BARS = [  # (strategy, framework, device) in plotting order: GPU first, then CPU
-    ("clique", "sygraph", "gpu"), ("clique", "gunrock", "gpu"), ("clique", "cugraph", "gpu"),
-    ("star", "sygraph", "gpu"), ("star", "gunrock", "gpu"), ("star", "cugraph", "gpu"),
-    ("spla", "cusparse", "gpu"), ("native", "sygraph", "gpu"),
-    ("clique", "gapbs", "cpu"), ("clique", "ligra", "cpu"), ("star", "gapbs", "cpu"), ("star", "ligra", "cpu"), ("spla", "graphblas", "cpu"),
-    ("native", "hygra", "cpu"), ("native", "nwhypergraph", "cpu"),
+BARS = [  # (strategy, framework, device) in plotting order: grouped by strategy, its GPU frameworks then its CPU ones
+    ("clique", "sygraph", "gpu"), ("clique", "gunrock", "gpu"), ("clique", "cugraph", "gpu"), ("clique", "gapbs", "cpu"), ("clique", "ligra", "cpu"),
+    ("star", "sygraph", "gpu"), ("star", "gunrock", "gpu"), ("star", "cugraph", "gpu"), ("star", "gapbs", "cpu"), ("star", "ligra", "cpu"),
+    ("spla", "cusparse", "gpu"), ("spla", "graphblas", "cpu"),
+    ("native", "sygraph", "gpu"), ("native", "hygra", "cpu"), ("native", "nwhypergraph", "cpu"),
 ]
 PANELS3 = [("bfs", "BFS (s = 1)"), ("sbfs-s2", "s-BFS (s = 2)")]
 GPU_MEM_MB = 32 * 1024  # V100S
@@ -128,12 +127,15 @@ present = set(zip(fig3["algorithm"], fig3["strategy"], fig3["framework"], fig3["
 def layout(algo):
     """Bars of one panel (every panel has the same slots: one without a run, e.g. Hygra for s-BFS, shows n/a), GPU count, width."""
     pb = bars
-    n_gpu = sum(1 for b in pb if b[2] == "gpu")
-    return pb, n_gpu, 0.8 / (len(pb) + 0.6)  # 0.6 slot of gap between the GPU and the CPU bars
+    gaps = [sum(1 for j in range(1, i + 1) if pb[j][0] != pb[j - 1][0]) for i in range(len(pb))]  # strategy changes so far
+    return pb, gaps, 0.84 / (len(pb) + STRATEGY_GAP * gaps[-1])
 
 
-def xpos(i_input, i_bar, n_gpu, slot):
-    return i_input - 0.4 + slot * (i_bar + 0.5 + (0.6 if i_bar >= n_gpu else 0))
+STRATEGY_GAP = 0.35  # slots of space between two strategies
+
+
+def xpos(i_input, i_bar, gaps, slot):
+    return i_input - 0.42 + slot * (i_bar + 0.5 + STRATEGY_GAP * gaps[i_bar])
 
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
@@ -194,7 +196,7 @@ lw = 0.25
 seen = set()
 for col, (algo, title) in enumerate(PANELS3):
     data = fig3[fig3["algorithm"] == algo].set_index(["input", "strategy", "framework", "device"])
-    pbars, n_gpu, slot = layout(algo)
+    pbars, gaps, slot = layout(algo)
     for row in range(2):
         ax = axes[row, col]
         ax.set_yscale("log")
@@ -202,7 +204,7 @@ for col, (algo, title) in enumerate(PANELS3):
         for gi, g in enumerate(order):
             labels = []
             for bi, (s, f, d) in enumerate(pbars):
-                x = xpos(gi, bi, n_gpu, slot)
+                x = xpos(gi, bi, gaps, slot)
                 r = data.loc[(g, s, f, d)] if (g, s, f, d) in data.index else pd.Series({"status": "n/a"})
                 c = bar_color(s, f)
                 hatch = "////" if d == "cpu" else None
@@ -231,7 +233,6 @@ for col, (algo, title) in enumerate(PANELS3):
             draw_labels(ax, labels, slot)
             if gi < len(order) - 1:
                 ax.axvline(gi + 0.5, color="#bbbbbb", lw=0.5)
-            ax.axvline(xpos(gi, n_gpu, n_gpu, slot) - slot * 0.8, color="black", lw=0.5, ls=":")  # GPU | CPU
         if row == 0:
             ax.set_ylim(floor, FIG3_TIMEOUT_MS * 25)
             set_ticks(ax, TIME_TICKS)
@@ -262,11 +263,11 @@ for strategy in STRATEGY_NAME:
     for s, f, d in bars:
         if s == strategy and f != "-":
             entries.append((Patch(facecolor=bar_color(s, f), edgecolor="black", lw=lw, hatch="////" if d == "cpu" else None),
-                            FRAMEWORK_NAME[f]))
+                            f"{FRAMEWORK_NAME[f]} ({d.upper()})"))
     columns.append(entries)
 key = [(Patch(facecolor="#808080", edgecolor="black", lw=lw), "compute"),
        (Patch(facecolor="#808080", alpha=0.35, edgecolor="black", lw=lw), "conversion (light)"),
-       (Patch(facecolor="white", edgecolor="black", lw=lw, hatch="////"), "CPU run (hatched)")]
+       (Patch(facecolor="white", edgecolor="black", lw=lw, hatch="////"), "CPU (hatched)")]
 for st, f in FAILED.items():
     if st in seen:
         key.append((Patch(facecolor=(0.5, 0.5, 0.5, 0.15), edgecolor="#606060", hatch=f["hatch"], lw=0.5), f["label"]))
