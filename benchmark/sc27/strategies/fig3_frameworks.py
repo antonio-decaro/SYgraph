@@ -10,7 +10,7 @@ with a projected size is drawn hollow in the memory panel. Our GPU native implem
 The setup (dataset aliases, pins, save()) follows the first cell of ../sc27_plots.ipynb; the cells below are meant to
 replace the notebook's Fig. 3 section once that is agreed.
 
-Usage: fig3_frameworks.py [raw.csv]   -> ../figures/strategies_frameworks.{png,pdf,csv}
+Usage: fig3_frameworks.py [raw.csv]   -> ../figures/strategies.{png,pdf,csv}
 """
 import json
 import os
@@ -193,7 +193,7 @@ fig.legend(handles=handles, loc="upper center", ncol=4, frameon=False, fontsize=
 fig.tight_layout()
 plotted = fig3[["algorithm", "input", "alias", "pins", "strategy", "framework", "device", "label", "status", "runs_ok", "conversion_ms",
                 "compute_ms", "total_ms", "conversion_share", "peak_mem_mb", "memory", "projected_mb", "reached", "total_vs_best_gpu"]]
-save(fig, plotted, "strategies_frameworks")
+save(fig, plotted, "strategies")
 
 
 # --- table ---

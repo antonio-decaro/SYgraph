@@ -245,7 +245,7 @@ nodes as the others: s = 1 against `hg_expand`'s host BFS (vertices, or vertices
 s = 2 against the native GPU run.
 
 `raw.csv` columns: `strategy,framework,device,algorithm,input,run,conversion_ms,compute_ms,peak_mem_mb,status,reached,projected_mb`
-(`algorithm` = `bfs` or `sbfs-s2`). The figure: `fig3_frameworks.py [raw.csv]` -> `../figures/strategies_frameworks.{png,pdf,csv}`.
+(`algorithm` = `bfs` or `sbfs-s2`). The figure: `fig3_frameworks.py [raw.csv]` -> `../figures/strategies.{png,pdf,csv}` (the same as the notebook's Fig. 3 section).
 
 ```sh
 source /opt/intel/oneapi/setvars.sh
