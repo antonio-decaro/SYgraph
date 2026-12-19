@@ -4,7 +4,7 @@ CPU (data: run_frameworks.sh, results/v100s-sbfs/raw.csv; see README.md, section
 
 Per input: bars grouped by strategy, its GPU frameworks then its CPU ones (hatched). One hue per strategy (clique, star / s-line, sparse
 LA, native), one shade per framework. Time to solution is stacked on a log axis: compute (solid) under conversion
-(light). Peak memory below (GPU memory for GPU bars, resident set for CPU bars). OOM and timeout runs are hollow bars hatched in their own colour, labelled on top, capped at the timeout (time) and at the device memory (memory; projected sizes are in the CSV only); every panel has the same slots, a run that does not exist is an n/a dot. Sized for a 7 in wide figure* strip (legend: a row per strategy, then the key).
+(light). Peak memory below (GPU memory for GPU bars, resident set for CPU bars). OOM and timeout runs are hollow bars hatched in their own colour, labelled on top, capped at the timeout (time) and at the device memory (memory; projected sizes are in the CSV only); every panel has the same slots, a run that does not exist is marked n/a. Sized for a 7 in wide figure* strip (legend: a row per strategy, then the key).
 Our GPU native implementation is left out (SHOW_OURS).
 
 The setup (dataset aliases, pins, save()) follows the first cell of ../sc27_plots.ipynb; the cells below are meant to
@@ -145,9 +145,9 @@ FAILED = {  # runs that did not finish: a hollow bar in the strategy colour, hat
     "oom": dict(hatch="xxxx", text="OOM", label="OOM: out of memory"),
     "timeout": dict(hatch="....", text="TO", label="TO: timeout"),
 }
-STATUS_MARK = {  # no bar: a marker at the foot of the slot
+STATUS_MARK = {  # no bar: its name written at the foot of the slot
     "timeout": dict(marker="v", color="black", label="Timeout (30 min)"),
-    "n/a": dict(marker="o", color="#9e9e9e", label="n/a: not available"),
+    "n/a": dict(marker="o", color="#9e9e9e", label="n/a: not applicable"),
     "error": dict(marker="*", color="black", label="Error"),
     "invalid": dict(marker="*", color="black", label="Invalid"),
 }
@@ -166,12 +166,23 @@ def draw_labels(ax, labels, slot):
     """One label on top of each run of adjacent failed bars with the same label and height (a label per bar would overlap)."""
     runs = []
     for x, top, text, c in labels:
-        if runs and text == runs[-1][2] and top == runs[-1][1] and abs(x - runs[-1][0][-1] - slot) < slot * 0.01:
+        if runs and text == runs[-1][2] and top == runs[-1][1] and x - runs[-1][0][-1] < slot * (1 + STRATEGY_GAP) + 1e-9:
             runs[-1][0].append(x)
             runs[-1][3].append(c)
         else:
             runs.append(([x], top, text, [c]))
-    for xs, top, text, cs in runs:
+    merged = []  # nearby runs of the same label at different heights: one label over the tallest (they would overlap)
+    for run in runs:
+        if merged and run[2] == merged[-1][2] and run[2] != "n/a" and run[0][0] - merged[-1][0][-1] < 2.5 * slot:
+            xs, top, text, cs = merged[-1]
+            merged[-1] = (xs + run[0], max(top, run[1]), text, cs + run[3])
+        else:
+            merged.append(run)
+    for xs, top, text, cs in merged:
+        if text == "n/a":  # at the foot of the slots, grey
+            ax.text((xs[0] + xs[-1]) / 2, top * 1.3, text, rotation=0 if len(xs) > 2 else 90, ha="center", va="bottom",
+                    fontsize=5.5, color="#808080")
+            continue
         color = dark(cs[0]) if len(cs) == 1 else "#404040"  # a run spans several frameworks: neutral
         ax.text((xs[0] + xs[-1]) / 2, top * 1.2, text, rotation=0 if len(xs) > 3 else 90, ha="center", va="bottom",
                 fontsize=5.5, color=color)
@@ -226,9 +237,7 @@ for col, (algo, title) in enumerate(PANELS3):
                     failed_bar(ax, x, top, floor, slot, c, r["status"], labels)
                     seen.add(r["status"])
                 else:
-                    m = STATUS_MARK.get(r["status"], STATUS_MARK["error"])
-                    ax.plot([x], [floor * 1.4], ls="none", marker=m["marker"], color=m["color"], mfc=m.get("mfc", m["color"]),
-                            mec=m["color"], ms=1.8, clip_on=False, zorder=5)
+                    labels.append((x, floor, "n/a" if r["status"] == "n/a" else r["status"].upper(), (0.5, 0.5, 0.5)))
                     seen.add(r["status"])
             draw_labels(ax, labels, slot)
             if gi < len(order) - 1:
@@ -246,7 +255,7 @@ for col, (algo, title) in enumerate(PANELS3):
             ax.axhline(GPU_MEM_MB, color="black", lw=0.5, ls="--")
             ax.text(-0.47, GPU_MEM_MB * 0.8, "32 GB GPU", fontsize=5, va="top")
             ax.axhline(HOST_CAP_MB, color="black", lw=0.5, ls="-.")
-            ax.text(-0.47, HOST_CAP_MB * 1.15, "160 GB host cap", fontsize=5, va="bottom")
+            ax.text(-0.47, HOST_CAP_MB * 0.8, "160 GB host cap", fontsize=5, va="top")
             ax.set_ylabel("Peak memory" if col == 0 else "")
         ax.grid(axis="x", visible=False)
     axes[1, col].set_xticks(range(len(order)), [f"{ALIAS[g]}\n{DATASETS.set_index('input').loc[g, 'pins_label']}" for g in order])
@@ -273,7 +282,7 @@ for st, f in FAILED.items():
         key.append((Patch(facecolor=(0.5, 0.5, 0.5, 0.15), edgecolor="#606060", hatch=f["hatch"], lw=0.5), f["label"]))
 for st, m in STATUS_MARK.items():
     if st in seen and st not in FAILED:
-        key.append((Line2D([], [], ls="none", marker=m["marker"], color=m["color"], mfc=m.get("mfc", m["color"]), ms=3), m["label"]))
+        key.append((blank, m["label"]))  # written in the slot itself
 rows = columns
 ncols = max(len(r) for r in rows)
 handles, labels = [], []
