@@ -25,3 +25,8 @@ Fig. 3 (v2): BFS (s = 1) and s-BFS (s = 2) on OK-C, LJ-G, WEB-T, OK-G, every str
   the same nodes (1,659,954 vertices / 5,123,290 star nodes at s = 1; 1,616,432 hyperedges at s = 2).
 - With that, the clique rows of the large inputs were rewritten from one "-" row per device to one oom row per
   clique framework (same projected_mb), as run_frameworks.sh now records them.
+- Added afterwards (same day, FW_S=1 FW_ONLY=native/nwhypergraph, all five inputs, fw-v100s-nwhybfs, env.nwhybfs.txt):
+  NWHypergraph's hypergraph BFS (hybfs.exe, top-down parallel v0, -B 64, source: the first hyperedge of vertex 0,
+  patched in nwhypergraph-sbfs.patch). Reached vertices equal Hygra's on every input. No conversion (it runs on the
+  adjacency it reads); compute is the mean of its 5 trials. The bottom-up variant (v1) reports every vertex reached
+  and was not used.

@@ -67,7 +67,7 @@ print(len(raw3), "rows:", raw3.groupby(["algorithm", "status"]).size().to_dict()
 
 # --- summarize ---
 # One bar per (strategy, framework, device): a hue per strategy, a shade per framework; CPU bars hatched.
-STRATEGY_HUE = {"clique": "Greys", "star": "Blues", "spla": "Oranges", "native": "Greens"}
+STRATEGY_HUE = {"clique": "Purples", "star": "Blues", "spla": "Oranges", "native": "Greens"}
 STRATEGY_NAME = {"clique": "Clique exp.", "star": "Star exp. / s-line", "spla": "Sparse LA", "native": "Native hypergraph"}
 FRAMEWORK_NAME = {"-": "", "sygraph": "SYgraph", "gunrock": "Gunrock", "cugraph": "cuGraph", "cusparse": "cuSPARSE",
                   "gapbs": "GAPBS", "ligra": "Ligra", "graphblas": "GraphBLAS", "hygra": "Hygra", "nwhypergraph": "NWHypergraph"}
@@ -153,11 +153,26 @@ TIME_TICKS = [(1, "1 ms"), (10, "10 ms"), (100, "100 ms"), (1e3, "1 s"), (1e4, "
 MEM_TICKS = [(100, "100 MB"), (1024, "1 GB"), (10 * 1024, "10 GB"), (100 * 1024, "100 GB"), (1024**2, "1 TB")]
 
 
-def failed_bar(ax, x, top, floor, slot, c, status):
-    """Hollow bar from the floor to `top`, outlined and hatched in the bar's own colour, its label on top."""
+def failed_bar(ax, x, top, floor, slot, c, status, labels):
+    """Hollow bar from the floor to `top`, outlined and hatched in the bar's own colour; its label is queued in `labels`."""
     f = FAILED[status]
     ax.bar(x, top - floor, bottom=floor, width=slot, facecolor=(*c[:3], 0.15), edgecolor=c, lw=0.5, hatch=f["hatch"])
-    ax.text(x, top * 1.2, f["text"], rotation=90, ha="center", va="bottom", fontsize=4.5, color=dark(c))
+    labels.append((x, top, f["text"], c))
+
+
+def draw_labels(ax, labels, slot):
+    """One label on top of each run of adjacent failed bars with the same label and height (a label per bar would overlap)."""
+    runs = []
+    for x, top, text, c in labels:
+        if runs and text == runs[-1][2] and top == runs[-1][1] and abs(x - runs[-1][0][-1] - slot) < slot * 0.01:
+            runs[-1][0].append(x)
+            runs[-1][3].append(c)
+        else:
+            runs.append(([x], top, text, [c]))
+    for xs, top, text, cs in runs:
+        color = dark(cs[0]) if len(cs) == 1 else "#404040"  # a run spans several frameworks: neutral
+        ax.text((xs[0] + xs[-1]) / 2, top * 1.2, text, rotation=0 if len(xs) > 3 else 90, ha="center", va="bottom",
+                fontsize=5.5, color=color)
 
 
 def dark(c):
@@ -185,6 +200,7 @@ for col, (algo, title) in enumerate(PANELS3):
         ax.set_yscale("log")
         floor = 0.5 if row == 0 else 50
         for gi, g in enumerate(order):
+            labels = []
             for bi, (s, f, d) in enumerate(pbars):
                 x = xpos(gi, bi, n_gpu, slot)
                 r = data.loc[(g, s, f, d)] if (g, s, f, d) in data.index else pd.Series({"status": "n/a"})
@@ -205,13 +221,14 @@ for col, (algo, title) in enumerate(PANELS3):
                         top = GPU_MEM_MB if d == "gpu" else HOST_CAP_MB
                         if r["status"] == "timeout":  # resident set when it was killed
                             top = min(top, r["peak_mem_at_kill_mb"])
-                    failed_bar(ax, x, top, floor, slot, c, r["status"])
+                    failed_bar(ax, x, top, floor, slot, c, r["status"], labels)
                     seen.add(r["status"])
                 else:
                     m = STATUS_MARK.get(r["status"], STATUS_MARK["error"])
                     ax.plot([x], [floor * 1.4], ls="none", marker=m["marker"], color=m["color"], mfc=m.get("mfc", m["color"]),
                             mec=m["color"], ms=1.8, clip_on=False, zorder=5)
                     seen.add(r["status"])
+            draw_labels(ax, labels, slot)
             if gi < len(order) - 1:
                 ax.axvline(gi + 0.5, color="#bbbbbb", lw=0.5)
             ax.axvline(xpos(gi, n_gpu, n_gpu, slot) - slot * 0.8, color="black", lw=0.5, ls=":")  # GPU | CPU

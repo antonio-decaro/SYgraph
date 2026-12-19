@@ -15,7 +15,7 @@
 #   spla      graphblas     cpu     grb_bfs (masked vxm)               grb_bfs (mxm + select, LAGraph BFS)
 #   native    sygraph       gpu     hyper_bfs                          s_line --algo sbfs
 #   native    hygra         cpu     HyperBFS                           (no s-BFS)
-#   native    nwhypergraph  cpu     (BFS not run: Hygra covers it)     sbfs.exe (s-line graph, then BFS)
+#   native    nwhypergraph  cpu     hybfs.exe (top-down hyperBFS)      sbfs.exe (s-line graph, then BFS)
 #
 # Writes $FW_OUT/raw.csv, env.txt, logs/. Every reached count is checked: s = 1 against hg_expand's host BFS (vertices,
 # or vertices + hyperedges on the star expansion), s = 2 against the native GPU run.
@@ -284,6 +284,9 @@ run_input() {
     rm -f "$SHM/sc27-$g-s1".*
     config spla cusparse gpu 1 "$g" v 1 "$TOOLS/spla_bfs_pr" bfs "$f" -s $src
     config native hygra cpu 1 "$g" v 0 env OMP_NUM_THREADS="$(nproc)" "$CPU_EXT/ligra/apps/hyper/HyperBFS" -s -b -rounds "$r" -r $src "$STRAT_HYPERGRAPHS/hygra/$g"
+    # hybfs.exe starts from a hyperedge: --node picks the first one incident to vertex $src (patch); -B 64: one frontier
+    # bin per thread (the default 32 bins crash with 64 threads)
+    config native nwhypergraph cpu 1 "$g" v 0 "$CPU_EXT/NWHypergraph/build/bench/hybfs.exe" -f "$STRAT_HYPERGRAPHS/nwhy/$g.nw" --node $src -B "$(nproc)" -n "$r" "$(nproc)"
     config star gapbs cpu 1 "$g" vh 0 "$TOOLS/gapbs_bfs" "$f" -s 1 --source $src -r "$r"
     config star ligra cpu 1 "$g" vh 0 "$TOOLS/ligra_bfs" "$f" -s 1 --source $src -r "$r"
     config spla graphblas cpu 1 "$g" vh 0 "$TOOLS/grb_bfs" "$f" -s 1 --source $src -r "$r"

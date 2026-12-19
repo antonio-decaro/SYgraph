@@ -212,7 +212,7 @@ every strategy with several frameworks, on the GPU and on the CPU:
 | sparse LA | cuSPARSE | GPU | `spla_bfs_pr.cu bfs` (SpMV pair) | `spla_scc.cu --bfs`: SpGEMM H^T H, entries >= s, BFS |
 | sparse LA | GraphBLAS + LAGraph | CPU | `grb_bfs.cpp`: masked vxm on H, H^T | `grb_bfs.cpp`: mxm, select, `LAGr_BreadthFirstSearch` |
 | native | Hygra | CPU | `HyperBFS` | (no s-BFS) |
-| native | NWHypergraph | CPU | (Hygra covers BFS) | `sbfs.exe`: s-line graph, then BFS |
+| native | NWHypergraph | CPU | `hybfs.exe`: top-down hypergraph BFS | `sbfs.exe`: s-line graph, then BFS |
 | native | SYgraph (ours) | GPU | `hyper_bfs` | `s_line --algo sbfs` (not plotted in Fig. 3) |
 
 Gunrock, cuGraph, GAPBS and Ligra have no hypergraph input: the star expansion or the s-line graph is built from the
@@ -226,14 +226,17 @@ count pass.
 is the smallest id of the largest s = 2 component (`s_line --algo scc` prints it); the old default of `s_line`, the
 hyperedge with the most two-hop work, reaches only itself on some inputs. NWHypergraph renumbers the hyperedges of its
 s-line graph (its "squeeze"); `sbfs.exe` was patched to keep that map and translate the source (and to print the
-reached count, and to accept `-r` in its usage string): `nwhypergraph-sbfs.patch`.
+reached count, and to accept `-r` in its usage string): `nwhypergraph-sbfs.patch`. Its hypergraph BFS (`hybfs.exe`)
+starts from a hyperedge; the same patch adds `--node v` (start from the first hyperedge of vertex v, here 0) and the
+reached vertex count. It runs with `-B 64`: the default 32 frontier bins crash with 64 threads (one bin per thread).
 
 **Time.** Conversion is everything from the incidence in memory (both sides, as every reader builds them) to the
 structure the BFS runs on, upload included: the star expansion or s-line graph and the framework's own graph (and for
 cuGraph the copy through /dev/shm is not counted); for sparse LA the upload of H and H^T (s = 1) plus H^T H and its
 threshold (s = 2); for SYgraph's native code the device hypergraph (its host transpose of the incidence is timed on a
 copy and subtracted). Reading the file is excluded everywhere; so is the CUDA/SYCL context creation. Hygra reads its
-own binary format and has no conversion; NWHypergraph's conversion is its s-line graph construction (its own timers).
+own binary format and has no conversion; NWHypergraph's conversion is its s-line graph construction (its own timers; none for its BFS, which runs on the
+bipartite adjacency it reads).
 Compute is the BFS: median of 5 runs inside one process (drivers, Hygra, SYgraph native; NWHypergraph prints the mean
 of its 5 trials), or median of 3 processes for single-shot programs (SYgraph graph BFS, cuSPARSE, `s_line_cc`). The
 star expansion of the SYgraph graph BFS is read from `.star.bin`: its conversion is the upload plus the host build time

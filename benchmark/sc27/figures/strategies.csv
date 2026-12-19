@@ -5,6 +5,7 @@ bfs,coauth-DBLP,DBLP,10326773,clique,gunrock,gpu,"Clique exp. (Gunrock), GPU",ok
 bfs,coauth-DBLP,DBLP,10326773,clique,ligra,cpu,"Clique exp. (Ligra), CPU",ok,1,192.313,8.625,200.938,0.9570763120962685,1229.9,host,,,1659954.0,3.09840868438907
 bfs,coauth-DBLP,DBLP,10326773,clique,sygraph,gpu,"Clique exp. (SYgraph), GPU",ok,3,294.84,5.744,300.58399999999995,0.9808905330955741,444.0,gpu,,,1659954.0,4.63492259298094
 bfs,coauth-DBLP,DBLP,10326773,native,hygra,cpu,"Native hypergraph (Hygra), CPU",ok,1,0.0,41.9,41.9,0.0,760.7,host,,,1659954.0,0.646086473817307
+bfs,coauth-DBLP,DBLP,10326773,native,nwhypergraph,cpu,"Native hypergraph (NWHypergraph), CPU",ok,1,0.0,201.624,201.624,0.0,352.4,host,,,1659954.0,3.108986615678776
 bfs,coauth-DBLP,DBLP,10326773,spla,cusparse,gpu,"Sparse LA (cuSPARSE), GPU",ok,3,50.095,14.757,64.852,0.7724511194720286,500.0,gpu,,,1659954.0,1.0
 bfs,coauth-DBLP,DBLP,10326773,spla,graphblas,cpu,"Sparse LA (GraphBLAS), CPU",ok,1,34.978,103.859,138.837,0.2519357231861824,329.1,host,,,5123290.0,2.140828347622278
 bfs,coauth-DBLP,DBLP,10326773,star,cugraph,gpu,"Star exp. / s-line (cuGraph), GPU",ok,1,307.507,24.301,331.808,0.9267618622818016,752.0,gpu,,,5123290.0,5.116388083636587
@@ -18,6 +19,7 @@ bfs,com-orkut,OK-C,107080530,clique,gunrock,gpu,"Clique exp. (Gunrock), GPU",oom
 bfs,com-orkut,OK-C,107080530,clique,ligra,cpu,"Clique exp. (Ligra), CPU",oom,0,,,,,,host,412035.1,,,
 bfs,com-orkut,OK-C,107080530,clique,sygraph,gpu,"Clique exp. (SYgraph), GPU",oom,0,,,,,,gpu,412035.1,,,
 bfs,com-orkut,OK-C,107080530,native,hygra,cpu,"Native hypergraph (Hygra), CPU",ok,1,0.0,87.7,87.7,0.0,3244.8,host,,,2321469.0,0.16149912436905772
+bfs,com-orkut,OK-C,107080530,native,nwhypergraph,cpu,"Native hypergraph (NWHypergraph), CPU",ok,1,0.0,419.017,419.017,0.0,3334.8,host,,,2321469.0,0.771617771901362
 bfs,com-orkut,OK-C,107080530,spla,cusparse,gpu,"Sparse LA (cuSPARSE), GPU",ok,3,450.853,92.184,543.037,0.8302436113929621,1718.0,gpu,,,2321469.0,1.0
 bfs,com-orkut,OK-C,107080530,spla,graphblas,cpu,"Sparse LA (GraphBLAS), CPU",ok,1,118.873,219.367,338.24,0.35144571901608324,2781.2,host,,,17622765.0,0.6228673184331822
 bfs,com-orkut,OK-C,107080530,star,cugraph,gpu,"Star exp. / s-line (cuGraph), GPU",ok,1,1279.645,64.746,1344.391,0.9518399037184866,4536.0,gpu,,,17622765.0,2.4756895018203178
@@ -31,6 +33,7 @@ bfs,livejournal,LJ-G,112307385,clique,gunrock,gpu,"Clique exp. (Gunrock), GPU",o
 bfs,livejournal,LJ-G,112307385,clique,ligra,cpu,"Clique exp. (Ligra), CPU",oom,0,,,,,,host,41184847.1,,,
 bfs,livejournal,LJ-G,112307385,clique,sygraph,gpu,"Clique exp. (SYgraph), GPU",oom,0,,,,,,gpu,41184847.1,,,
 bfs,livejournal,LJ-G,112307385,native,hygra,cpu,"Native hypergraph (Hygra), CPU",ok,1,0.0,66.4,66.4,0.0,2311.6,host,,,3138853.0,0.12354017009099925
+bfs,livejournal,LJ-G,112307385,native,nwhypergraph,cpu,"Native hypergraph (NWHypergraph), CPU",ok,1,0.0,513.465,513.465,0.0,3455.0,host,,,3138853.0,0.9553245999363694
 bfs,livejournal,LJ-G,112307385,spla,cusparse,gpu,"Sparse LA (cuSPARSE), GPU",ok,3,466.702,70.775,537.477,0.8683199467139989,1726.0,gpu,,,3138853.0,1.0
 bfs,livejournal,LJ-G,112307385,spla,graphblas,cpu,"Sparse LA (GraphBLAS), CPU",ok,1,106.867,1397.972,1504.839,0.07101557043643872,2761.3,host,,,10501721.0,2.7998202713790543
 bfs,livejournal,LJ-G,112307385,star,cugraph,gpu,"Star exp. / s-line (cuGraph), GPU",ok,1,1254.181,250.553,1504.734,0.8334901716848294,4684.0,gpu,,,10501721.0,2.7996249141823744
@@ -44,6 +47,7 @@ bfs,orkut-group,OK-G,327037487,clique,gunrock,gpu,"Clique exp. (Gunrock), GPU",o
 bfs,orkut-group,OK-G,327037487,clique,ligra,cpu,"Clique exp. (Ligra), CPU",oom,0,,,,,,host,37382716.4,,,
 bfs,orkut-group,OK-G,327037487,clique,sygraph,gpu,"Clique exp. (SYgraph), GPU",oom,0,,,,,,gpu,37382716.4,,,
 bfs,orkut-group,OK-G,327037487,native,hygra,cpu,"Native hypergraph (Hygra), CPU",ok,1,0.0,70.5,70.5,0.0,4095.5,host,,,2780557.0,0.04864038062305223
+bfs,orkut-group,OK-G,327037487,native,nwhypergraph,cpu,"Native hypergraph (NWHypergraph), CPU",ok,1,0.0,375.054,375.054,0.0,10339.8,host,,,2780557.0,0.2587626853077763
 bfs,orkut-group,OK-G,327037487,spla,cusparse,gpu,"Sparse LA (cuSPARSE), GPU",ok,3,1339.532,109.881,1449.413,0.9241893097412538,4190.0,gpu,,,2780557.0,1.0
 bfs,orkut-group,OK-G,327037487,spla,graphblas,cpu,"Sparse LA (GraphBLAS), CPU",ok,1,290.571,253.655,544.226,0.5339160569322304,7673.4,host,,,11508023.0,0.37548028063774785
 bfs,orkut-group,OK-G,327037487,star,cugraph,gpu,"Star exp. / s-line (cuGraph), GPU",ok,1,3909.099,121.711,4030.81,0.9698048283099427,12878.0,gpu,,,11508023.0,2.780994788924896
@@ -57,6 +61,7 @@ bfs,web,WEB-T,140613762,clique,gunrock,gpu,"Clique exp. (Gunrock), GPU",oom,0,,,
 bfs,web,WEB-T,140613762,clique,ligra,cpu,"Clique exp. (Ligra), CPU",oom,0,,,,,,host,1610945314.4,,,
 bfs,web,WEB-T,140613762,clique,sygraph,gpu,"Clique exp. (SYgraph), GPU",oom,0,,,,,,gpu,1610945314.4,,,
 bfs,web,WEB-T,140613762,native,hygra,cpu,"Native hypergraph (Hygra), CPU",ok,1,0.0,163.0,163.0,0.0,6550.9,host,,,27344149.0,0.22274393193601372
+bfs,web,WEB-T,140613762,native,nwhypergraph,cpu,"Native hypergraph (NWHypergraph), CPU",ok,1,0.0,1269.555,1269.555,0.0,4630.3,host,,,27344149.0,1.7348814264357417
 bfs,web,WEB-T,140613762,spla,cusparse,gpu,"Sparse LA (cuSPARSE), GPU",ok,3,606.191,125.591,731.782,0.8283764837068963,2466.0,gpu,,,27344149.0,1.0
 bfs,web,WEB-T,140613762,spla,graphblas,cpu,"Sparse LA (GraphBLAS), CPU",ok,1,172.92,1513.184,1686.104,0.10255595147155809,3969.5,host,,,39821755.0,2.3041069608161995
 bfs,web,WEB-T,140613762,star,cugraph,gpu,"Star exp. / s-line (cuGraph), GPU",ok,1,2066.408,1581.695,3648.103,0.566433568350455,5992.0,gpu,,,39821755.0,4.985231940659923

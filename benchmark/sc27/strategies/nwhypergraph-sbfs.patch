@@ -1,3 +1,46 @@
+diff --git a/bench/hyperbfs.cpp b/bench/hyperbfs.cpp
+index fed60cf..b234088 100644
+--- a/bench/hyperbfs.cpp
++++ b/bench/hyperbfs.cpp
+@@ -30,7 +30,7 @@ static constexpr const char USAGE[] =
+     R"(hyperbfs.exe: hypergraph breadth-first search benchmark driver.
+   Usage:
+       hyperbfs.exe (-h | --help)
+-      hyperbfs.exe [-f FILE...] [-r NODE | -s FILE] [-a NUM] [-b NUM] [-B NUM] [-n NUM] [--seed NUM] [--version ID...] [--succession STR] [--relabel] [--clean] [--direction DIR] [-dvV] [--log FILE] [--log-header] [THREADS]...
++      hyperbfs.exe [-f FILE...] [-r NODE | -s FILE | --node NODE] [-a NUM] [-b NUM] [-B NUM] [-n NUM] [--seed NUM] [--version ID...] [--succession STR] [--relabel] [--clean] [--direction DIR] [-dvV] [--log FILE] [--log-header] [THREADS]...
+ 
+   Options:
+       -h, --help            show this screen
+@@ -43,6 +43,7 @@ static constexpr const char USAGE[] =
+       -s, --sources FILE    sources file
+       --seed NUM            random seed [default: 27491095]
+       -r NODE               start from node r (default is random)
++      --node NODE           start from the first hyperedge incident to hypernode NODE
+       --relabel             relabel the graph or not
+       -c, --clean           clean the graph or not
+       --direction DIR       graph relabeling direction - ascending/descending [default: descending]
+@@ -118,6 +119,11 @@ int main(int argc, char* argv[]) {
+     if (args["--sources"]) {
+       sources = load_sources_from_file(hyperedges, args["--sources"].asString());
+       trials  = sources.size();
++    } else if (args["--node"]) {
++      auto nbrs = hypernodes[args["--node"].asLong()];
++      if (nbrs.begin() == nbrs.end()) { std::cerr << "hypernode has no hyperedge\n"; return 1; }
++      sources.resize(trials);
++      std::fill(sources.begin(), sources.end(), std::get<0>(*nbrs.begin()));
+     } else if (args["-r"]) {
+       sources.resize(trials);
+       std::fill(sources.begin(), sources.end(), args["-r"].asLong());
+@@ -158,6 +164,9 @@ int main(int argc, char* argv[]) {
+             hyperBFSVerifier(hypernodes, hyperedges, source, std::get<0>(parents), std::get<1>(parents));
+           }
+ 
++          size_t reached = 0;
++          for (auto p : std::get<0>(parents)) reached += p != std::numeric_limits<vertex_id_t>::max();
++          std::cout << "Reached: " << reached << std::endl;
+           times.append(file, id, thread, time, source);
+         }
+       }
 diff --git a/bench/soverlapbfs.cpp b/bench/soverlapbfs.cpp
 index 1cb9e6e..bfb2221 100644
 --- a/bench/soverlapbfs.cpp
