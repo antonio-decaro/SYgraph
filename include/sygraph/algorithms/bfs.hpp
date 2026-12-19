@@ -522,10 +522,19 @@ public:
    * A push search on a hypergraph whose vertex degrees and hyperedge cardinalities are both low on average runs over
    * sparse frontiers, as BFS does on low-degree graphs: each level then costs time proportional to its frontier.
    *
+   * The hybrid search is direction-optimising on each side, with the rule of the graph BFS: a hop that pushes switches
+   * its target side to pull when the frontier's edges exceed `unexplored / alpha` and are growing, where `unexplored`
+   * counts the edges of the target side's unvisited elements (what a pull hop reads); a side that pulls switches back
+   * to push when the frontier holds fewer than `side / beta` elements and is shrinking. The default alpha is half the
+   * graph BFS's 15: on the star expansion the graph BFS compares a frontier with the unexplored edges of both sides,
+   * here with those of the target side only. Each pull hop rebuilds its candidates (the unvisited elements of its
+   * target side) from the levels with one pass, so no hop maintains them.
+   *
    * @param direction Push, pull or hybrid (see bfs_direction).
-   * @param alpha Hybrid only: a hop pulls when its frontier holds more than `side / alpha` elements.
+   * @param alpha Hybrid only: push -> pull threshold (see above).
+   * @param beta Hybrid only: pull -> push threshold, as in BFS::run().
    */
-  size_t run(bfs_direction direction = bfs_direction::push, float alpha = 20.0f) {
+  size_t run(bfs_direction direction = bfs_direction::push, float alpha = 7.5f, float beta = 24.0f) {
     if (_vlevel == nullptr) { throw std::runtime_error("HypergraphBFS instance not initialized"); }
     _pull_hops = 0;
     if (direction == bfs_direction::push && useSparseFrontier()) { return runSparsePush(); }
@@ -541,24 +550,44 @@ public:
     auto ef = frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.hyperedges());
     vin.insert(_source);
 
-    // Pull hops need the unvisited elements of each side as candidates. A claim removes its element, whatever the
-    // direction of the hop. Push-only searches never pull, so they do not track them.
-    const bool track = direction != bfs_direction::push;
+    // Candidates of pull hops: the unvisited elements of each side. Push-only searches never pull, so they do not
+    // allocate them.
+    const bool may_pull = direction != bfs_direction::push;
     std::optional<decltype(vin)> vcand;
     std::optional<decltype(ef)> ecand;
-    if (track) {
+    if (may_pull) {
       vcand.emplace(frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.vertices()));
       ecand.emplace(frontier::makeFrontier<fv::vertex, ft::mlb>(q, _h.hyperedges()));
-      fillAll(*vcand, _h.getVertexCount());
-      fillAll(*ecand, _h.getHyperedgeCount());
-      vcand->remove(_source);
     }
-    auto vcand_dev = track ? vcand->getDeviceFrontier() : vout.getDeviceFrontier();
-    auto ecand_dev = track ? ecand->getDeviceFrontier() : ef.getDeviceFrontier();
 
-    auto pulls = [&](const auto& f, size_t side) {
-      if (direction == bfs_direction::hybrid) { return static_cast<float>(f.size()) > static_cast<float>(side) / alpha; }
-      return direction == bfs_direction::pull;
+    // Per target side: whether its hops pull, and the hybrid state.
+    struct Side {
+      bool pull = false;
+      size_t unexplored = 0;     // edges of the unvisited elements of this side
+      size_t prev_frontier_edges = 0;
+      size_t prev_frontier_size = 0;
+    };
+    Side to_e, to_v;
+    to_e.pull = to_v.pull = direction == bfs_direction::pull;
+    const bool hybrid = direction == bfs_direction::hybrid;
+    const size_t pins = _h.getPinCount();
+    to_e.unexplored = pins;
+    to_v.unexplored = pins - _h.getDegree(_source);
+    size_t frontier_edges = hybrid ? _h.getDegree(_source) : 0; // edges of the current frontier (vin, then ef)
+
+    // Hybrid rule for the hop into `side` from a frontier of `size` elements with `edges` edges on a side of
+    // `source_count` elements.
+    auto decide = [&](Side& side, size_t edges, size_t size, size_t source_count) {
+      if (!hybrid) { return; }
+      if (!side.pull) {
+        if (static_cast<double>(edges) > static_cast<double>(side.unexplored) / alpha && edges > side.prev_frontier_edges) {
+          side.pull = true;
+        }
+      } else if (size < side.prev_frontier_size && static_cast<double>(size) < static_cast<double>(source_count) / beta) {
+        side.pull = false;
+      }
+      side.prev_frontier_edges = edges;
+      side.prev_frontier_size = size;
     };
 
     level_t* vlevel = _vlevel;
@@ -566,37 +595,49 @@ public:
     level_t level = 0;
     while (!vin.empty()) {
       // Vertices -> hyperedges: the hyperedges reached get this level.
+      decide(to_e, frontier_edges, vin.size(), _h.getVertexCount());
       sygraph::Event e;
-      if (pulls(vin, _h.getVertexCount())) {
+      if (to_e.pull) {
+        rebuildCandidates(*ecand, elevel, _h.getHyperedgeCount());
         e = operators::advance::frontier<dir::pull, lb::workgroup_mapped, fv::vertex, fv::vertex>(
             _h.vertices(), vin, *ecand, ef, [=](auto he, auto, auto, auto) -> bool {
-              return claimAndRemove(elevel + he, level, ecand_dev, he, true);
+              return claim(elevel + he, level);
             });
         sygraph::Counters::label("pull_to_hyperedges", level);
         ++_pull_hops;
       } else {
         e = operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(
-            _h.vertices(), vin, ef, [=](auto, auto he, auto, auto) -> bool { return claimAndRemove(elevel + he, level, ecand_dev, he, track); });
+            _h.vertices(), vin, ef, [=](auto, auto he, auto, auto) -> bool { return claim(elevel + he, level); });
         sygraph::Counters::label("push_to_hyperedges", level);
       }
       e.waitAndThrow();
       sygraph::Profiler::addEvent(e, "advance_to_hyperedges");
+      if (hybrid) {
+        frontier_edges = frontierEdges(_h.hyperedges(), ef);
+        to_e.unexplored -= frontier_edges;
+      }
 
       // Hyperedges -> vertices: the vertices reached get the next level.
-      if (pulls(ef, _h.getHyperedgeCount())) {
+      decide(to_v, frontier_edges, ef.size(), _h.getHyperedgeCount());
+      if (to_v.pull) {
+        rebuildCandidates(*vcand, vlevel, _h.getVertexCount());
         e = operators::advance::frontier<dir::pull, lb::workgroup_mapped, fv::vertex, fv::vertex>(
             _h.hyperedges(), ef, *vcand, vout, [=](auto v, auto, auto, auto) -> bool {
-              return claimAndRemove(vlevel + v, level + 1, vcand_dev, v, true);
+              return claim(vlevel + v, level + 1);
             });
         sygraph::Counters::label("pull_to_vertices", level);
         ++_pull_hops;
       } else {
         e = operators::advance::frontier<lb::workgroup_mapped, fv::vertex, fv::vertex>(
-            _h.hyperedges(), ef, vout, [=](auto, auto v, auto, auto) -> bool { return claimAndRemove(vlevel + v, level + 1, vcand_dev, v, track); });
+            _h.hyperedges(), ef, vout, [=](auto, auto v, auto, auto) -> bool { return claim(vlevel + v, level + 1); });
         sygraph::Counters::label("push_to_vertices", level);
       }
       e.waitAndThrow();
       sygraph::Profiler::addEvent(e, "advance_to_vertices");
+      if (hybrid) {
+        frontier_edges = frontierEdges(_h.vertices(), vout);
+        to_v.unexplored -= frontier_edges;
+      }
 
       ef.clear();
       frontier::swap(vin, vout);
@@ -675,26 +716,68 @@ private:
     return level;
   }
 
-  // Sets *slot to value if it is still unreached; true for exactly one caller.
-  static SYCL_EXTERNAL bool claim(level_t* slot, level_t value) {
-    sycl::atomic_ref<level_t, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(*slot);
-    level_t expected = unreached();
-    return ref.compare_exchange_strong(expected, value);
+  // Sum of the degrees of a frontier's elements on a side view: the edges a push hop from it reads. One kernel over the
+  // level-0 words of the bitmap and one 8-byte copy back.
+  template<typename ViewT, typename FrontierT>
+  size_t frontierEdges(ViewT& view, const FrontierT& f) {
+    auto& q = _h.getQueue();
+    auto graph = view.getDeviceGraph();
+    auto dev = f.getDeviceFrontier();
+    const auto* data = dev.getData(0);
+    const size_t words = dev.getBitmapSize(0);
+    const size_t bits = dev.getBitmapRange();
+    const size_t n = view.getVertexCount();
+    if (_edge_sum == nullptr) { _edge_sum = memory::detail::memoryAlloc<uint64_t, memory::space::device>(1, q); }
+    uint64_t* sum = _edge_sum;
+    auto reset_e = q.fill(sum, uint64_t{0}, 1);
+    const size_t local_size = sygraph::config::getWorkGroupSize(q);
+    const size_t groups = std::min<size_t>((words + local_size - 1) / local_size, 8 * sygraph::detail::device::getNumComputeUnits(q));
+    const size_t global_size = local_size * std::max<size_t>(1, groups);
+    auto e = q.parallel_for(sycl::nd_range<1>{global_size, local_size}, reset_e, [=](sycl::nd_item<1> item) {
+      uint64_t local = 0;
+      for (size_t i = item.get_global_linear_id(); i < words; i += global_size) {
+        auto w = data[i];
+        while (w != 0) {
+          const size_t id = i * bits + static_cast<size_t>(sycl::ctz(w));
+          if (id < n) { local += static_cast<uint64_t>(graph.getDegree(static_cast<vertex_t>(id))); }
+          w &= w - 1;
+        }
+      }
+      local = sycl::reduce_over_group(item.get_group(), local, sycl::plus<uint64_t>());
+      if (item.get_group().leader()) {
+        sycl::atomic_ref<uint64_t, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(*sum);
+        ref += local;
+      }
+    });
+    sygraph::Profiler::addEvent(e, "frontier_edges");
+    uint64_t host_sum = 0;
+    q.copy(sum, &host_sum, 1, e).wait();
+    return static_cast<size_t>(host_sum);
   }
 
-  // As claim(), and with `track` also removes `id` from the candidates of later pull hops.
-  template<typename CandidatesT>
-  static SYCL_EXTERNAL bool claimAndRemove(level_t* slot, level_t value, const CandidatesT& candidates, vertex_t id, bool track) {
-    if (!claim(slot, value)) { return false; }
-    if (track) { candidates.remove(id); }
-    return true;
-  }
-
+  // The candidates of a pull hop: the elements of its target side that are still unreached.
   template<typename FrontierT>
-  void fillAll(FrontierT& f, size_t n) {
+  void rebuildCandidates(FrontierT& f, const level_t* levels, size_t n) {
+    f.clear();
     if (n == 0) { return; }
     auto dev = f.getDeviceFrontier();
-    _h.getQueue().parallel_for(sycl::range<1>(n), [=](sycl::id<1> i) { dev.insert(static_cast<vertex_t>(i[0])); }).wait();
+    _h.getQueue()
+        .parallel_for(sycl::range<1>(n),
+                      [=](sycl::id<1> i) {
+                        if (levels[i] == unreached()) { dev.insert(static_cast<vertex_t>(i[0])); }
+                      })
+        .wait();
+  }
+
+  // Sets *slot to value if it is still unreached. Several callers of one hop may all see the slot unreached and all
+  // return true; they store the same value, and inserting an element into a bitmap frontier twice is harmless, so this
+  // is the benign race of the graph BFS. A compare-and-swap would make the winner unique, but its lowering on CUDA
+  // carries a system-scope fence and two L1 invalidations, which made the pull hops up to 3x slower.
+  static SYCL_EXTERNAL bool claim(level_t* slot, level_t value) {
+    sycl::atomic_ref<level_t, sycl::memory_order::relaxed, sycl::memory_scope::device> ref(*slot);
+    if (ref.load(sycl::memory_order::relaxed) != unreached()) { return false; }
+    ref.store(value, sycl::memory_order::relaxed);
+    return true;
   }
 
   std::vector<level_t> copy(const level_t* src, size_t n) const {
@@ -707,6 +790,7 @@ private:
   void release() {
     memory::detail::releaseUSM(_vlevel, _h.getQueue());
     memory::detail::releaseUSM(_elevel, _h.getQueue());
+    memory::detail::releaseUSM(_edge_sum, _h.getQueue());
   }
 
   HypergraphT& _h;
@@ -714,6 +798,7 @@ private:
   size_t _pull_hops = 0;
   level_t* _vlevel = nullptr;
   level_t* _elevel = nullptr;
+  uint64_t* _edge_sum = nullptr; // device accumulator of frontierEdges()
 };
 
 } // namespace algorithms

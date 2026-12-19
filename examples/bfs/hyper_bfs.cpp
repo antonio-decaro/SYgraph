@@ -71,7 +71,8 @@ int main(int argc, char** argv) {
   std::string path;
   uint source = 0;
   std::string direction = "push";
-  float alpha = 20.0f;
+  float alpha = 7.5f;
+  float beta = 24.0f;
   bool check = false;
   size_t repeat = 1;
   IncidenceOptions input;
@@ -82,7 +83,10 @@ int main(int argc, char** argv) {
   configureRuntimeCLI(app, runtime);
   app.add_option("-s,--source", source, "Source vertex");
   app.add_option("--advance", direction, "Advance direction (push|pull|hybrid)")->check(CLI::IsMember({"push", "pull", "hybrid"}));
-  app.add_option("--alpha", alpha, "Hybrid only: pull when the frontier holds more than side / alpha elements")->check(CLI::PositiveNumber);
+  app.add_option("--alpha", alpha, "Hybrid only: a side starts pulling when the frontier's edges exceed its unexplored edges / alpha")
+      ->check(CLI::PositiveNumber);
+  app.add_option("--beta", beta, "Hybrid only: a side goes back to pushing when the frontier holds fewer than side / beta elements")
+      ->check(CLI::PositiveNumber);
   app.add_flag("-c,--validate", check, "Validate algorithm output against CPU implementation");
   app.add_option("-r,--repeat", repeat, "Run the search this many times and report the median host time")->check(CLI::PositiveNumber);
   CLI11_PARSE(app, argc, argv);
@@ -111,7 +115,7 @@ int main(int argc, char** argv) {
       clearProfilingOutput();
     }
     timer.start(q);
-    levels = bfs.run(d, alpha);
+    levels = bfs.run(d, alpha, beta);
     timer.stop(q);
     times.push_back(timer.milliseconds());
   }
