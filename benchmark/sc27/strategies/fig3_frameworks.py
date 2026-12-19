@@ -137,6 +137,9 @@ STRATEGY_GAP = 0.35  # slots of space between two strategies
 def xpos(i_input, i_bar, gaps, slot):
     return i_input - 0.42 + slot * (i_bar + 0.5 + STRATEGY_GAP * gaps[i_bar])
 
+import colorsys
+
+import matplotlib
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import FixedLocator, NullLocator
@@ -158,8 +161,21 @@ MEM_TICKS = [(100, "100 MB"), (1024, "1 GB"), (10 * 1024, "10 GB"), (100 * 1024,
 def failed_bar(ax, x, top, floor, slot, c, status, labels):
     """Hollow bar from the floor to `top`, outlined and hatched in the bar's own colour; its label is queued in `labels`."""
     f = FAILED[status]
-    ax.bar(x, top - floor, bottom=floor, width=slot, facecolor=(*c[:3], 0.15), edgecolor=c, lw=0.5, hatch=f["hatch"])
+    h, l, sat = colorsys.rgb_to_hls(*c[:3])
+    hc = colorsys.hls_to_rgb(h, min(l, 0.6), max(sat, 0.35))  # pale shades: same hue, darker, so the hatch reads solid
+    for patch in ax.bar(x, top - floor, bottom=floor, width=slot, facecolor="white", edgecolor=hc, lw=0.6, hatch=f["hatch"]):
+        thick_hatch(patch)
     labels.append((x, top, f["text"], c))
+
+
+def thick_hatch(artist, width=0.8):
+    """Draw this artist's hatch thicker than the others (matplotlib takes the hatch width from rcParams at draw time)."""
+    draw = artist.draw
+
+    def draw_thick(renderer):
+        with matplotlib.rc_context({"hatch.linewidth": width}):
+            draw(renderer)
+    artist.draw = draw_thick
 
 
 def draw_labels(ax, labels, slot):
@@ -272,11 +288,10 @@ for strategy in STRATEGY_NAME:
                             f"{FRAMEWORK_NAME[f]} ({d.upper()})"))
     columns.append(entries)
 key = [(Patch(facecolor="#808080", edgecolor="black", lw=lw), "compute"),
-       (Patch(facecolor="#808080", alpha=0.35, edgecolor="black", lw=lw), "conversion (light)"),
-       (Patch(facecolor="white", edgecolor="black", lw=lw, hatch="////"), "CPU (hatched)")]
+       (Patch(facecolor="#808080", alpha=0.35, edgecolor="black", lw=lw), "conversion (light)")]
 for st, f in FAILED.items():
     if st in seen:
-        key.append((Patch(facecolor=(0.5, 0.5, 0.5, 0.15), edgecolor="#606060", hatch=f["hatch"], lw=0.5), f["label"]))
+        key.append((Patch(facecolor="white", edgecolor="#505050", hatch=f["hatch"], lw=0.6), f["label"]))
 for st, m in STATUS_MARK.items():
     if st in seen and st not in FAILED:
         key.append((blank, m["label"]))  # written in the slot itself
