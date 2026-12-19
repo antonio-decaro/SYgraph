@@ -1,7 +1,10 @@
-# Four ways to process a hypergraph on the GPU (Fig. 3)
+# Four ways to process a hypergraph (Fig. 3)
 
-Two variants of the study: BFS and PageRank (`run_strategies.sh`, kept as data) and s-connected components
-(`run_scc.sh`, the one plotted in Fig. 3, last section).
+Fig. 3 ("why current approaches fall short") plots BFS (left) and s-connected components with s = 2 (right) computed
+in four ways: clique expansion, star expansion and sparse linear algebra on the GPU (`run_strategies.sh`,
+`run_scc.sh`), and the existing native hypergraph frameworks, which run on the CPU: Hygra for BFS and NWHypergraph for
+s-connected components (`run_cpu_native.sh`, section "Native frameworks on the CPU"). Our GPU native implementation
+(`native` rows) is not in Fig. 3; its rows stay in the raw CSVs for the evaluation. PageRank is kept as data only.
 
 The study behind Fig. 3 of the SC'27 paper ("why current approaches fall short"). It measures the time and the peak
 GPU memory of BFS and PageRank on a hypergraph processed in four ways:
@@ -42,8 +45,10 @@ it with the counts to `../figures/datasets.csv`; keep this table in step with it
 - `gpu_mem.py`: runs one command and polls NVML every 20 ms; reports the peak device memory attributed to the
   command's processes (and, as a cross-check, the growth of the device's used memory).
 - `run_strategies.sh`: builds everything, expands the inputs, runs strategies x algorithms x inputs.
-- Fig. 3 (section "Fig. 3" of `../sc27_plots.ipynb`) shows BFS (left) and s-connected components with s = 2 (right, last
-  section). The PageRank results are not plotted.
+- Fig. 3 (section "Fig. 3" of `../sc27_plots.ipynb`) shows BFS (left) and s-connected components with s = 2 (right),
+  for `clique`, `star`, `spla` and `native-cpu`. The PageRank results are not plotted.
+- `run_cpu_native.sh`, `host_mem.py`, `hygra2nw.cpp`: the CPU native frameworks (section below).
+- `results/v100s-cpu/`: their raw results (`bfs_raw.csv`, `scc_raw.csv`, `env.txt`, `NOTES.txt`).
 - `results/v100s/`: the raw results used in the paper (`raw.csv`, `env.txt`, the expansion statistics).
 
 ## Reproduce
@@ -155,3 +160,37 @@ STRAT_HYPERGRAPHS=/data/hypergraphs benchmark/sc27/strategies/run_scc.sh
   budgets cost more time.
 - `raw.csv` columns: `strategy,algorithm,input,run,time_ms,peak_mem_mb,status,components,nontrivial,projected_mb`,
   with `algorithm` = `scc-s<s>`. Results used in the paper: `results/v100s-scc/`.
+
+## Native frameworks on the CPU (`run_cpu_native.sh`)
+
+The existing native hypergraph frameworks run on the CPU, so the "native" bars of Fig. 3 come from them:
+
+- **Hygra** (github.com/jshun/ligra, `apps/hyper/HyperBFS`, commit 8763202, OpenMP): BFS from the same source. Input:
+  Hygra's binary hypergraph, written by `hg_expand --hygra`. One line added to `HyperBFS.C` prints the reached vertices
+  from the first, untimed call; every input reaches the same vertices as the host reference. Time: median of 5 timed
+  rounds, input in memory.
+- **NWHypergraph** (github.com/pnnl/NWHypergraph, `bench/scc.exe`, commit 7352026, TBB): s-connected components,
+  s = 2, default loader and CC version. Input: its serialized edge list, written by `hygra2nw.cpp`. Time: s-line graph
+  construction plus CC (its own timers), one process per run. The non-trivial component counts equal ours on every
+  input that finished (NWHypergraph drops the singleton hyperedges, so totals are not compared).
+
+Both use every hardware thread of the host (2x Xeon Gold 5218, 64 threads, 187 GB). Memory is the peak resident set
+of the process (`host_mem.py`), plotted on the same axis as the GPU peaks and labelled as host memory; the 32 GB line
+bounds the GPU bars only. A run is killed when its resident set passes 160 GB (recorded as `oom`) or after 30 minutes
+(`timeout`): NWHypergraph hit the first on WEB-T (after 29 minutes) and the second on OK-G (the s-line construction
+alone took 536 s, 106 GB resident at the kill).
+
+```bash
+benchmark/sc27/strategies/run_cpu_native.sh   # clones and builds both in ~/ext (CPU_EXT), converts the inputs
+# -> benchmark/work/sc27-strategies/results/cpu-<date>-<host>/{bfs_raw.csv,scc_raw.csv,env.txt,logs/}
+```
+
+| Alias | Hygra BFS | NWHypergraph s = 2 |
+|---|---:|---:|
+| MAG-H | 31 ms / 161 MB | 247 ms / 206 MB |
+| DBLP | 42 ms / 761 MB | 5.3 s / 1.6 GB |
+| FS-C | 49 ms / 1.5 GB | 3.1 s / 1.4 GB |
+| OK-C | 91 ms / 3.2 GB | 318 s / 48 GB |
+| LJ-G | 56 ms / 2.3 GB | 99 s / 20 GB |
+| WEB-T | 166 ms / 6.6 GB | OOM (host, > 160 GB) |
+| OK-G | 64 ms / 4.1 GB | timeout (30 min) |
