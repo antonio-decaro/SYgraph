@@ -194,3 +194,65 @@ benchmark/sc27/strategies/run_cpu_native.sh   # clones and builds both in ~/ext 
 | LJ-G | 56 ms / 2.3 GB | 99 s / 20 GB |
 | WEB-T | 166 ms / 6.6 GB | OOM (host, > 160 GB) |
 | OK-G | 64 ms / 4.1 GB | timeout (30 min) |
+
+## Fig. 3 (v2): BFS and s-BFS by every framework (`run_frameworks.sh`)
+
+The second version of Fig. 3 runs the same algorithm in both panels, BFS (s = 1) and s-BFS (s = 2: two hyperedges are
+adjacent when they share at least two vertices), on the four large inputs only (OK-C, LJ-G, WEB-T, OK-G), and runs
+every strategy with several frameworks, on the GPU and on the CPU:
+
+| Strategy | Framework | Device | s = 1 | s = 2 |
+|---|---|---|---|---|
+| clique | - | both | not built: larger than both memories (`hg_expand` projection) | n/a |
+| star / s-line | SYgraph | GPU | `bfs` on the star expansion | `s_line_cc --algo bfs`: s-line graph built on the GPU |
+| star / s-line | Gunrock (essentials) | GPU | `gunrock_bfs.cu` | same, on the s-line graph |
+| star / s-line | cuGraph (pylibcugraph) | GPU | `graph_export.cpp` + `cugraph_bfs.py` | same |
+| star / s-line | GAPBS | CPU | `gapbs_bfs.cc` | same |
+| star / s-line | Ligra | CPU | `ligra_bfs.C` | same |
+| sparse LA | cuSPARSE | GPU | `spla_bfs_pr.cu bfs` (SpMV pair) | `spla_scc.cu --bfs`: SpGEMM H^T H, entries >= s, BFS |
+| sparse LA | GraphBLAS + LAGraph | CPU | `grb_bfs.cpp`: masked vxm on H, H^T | `grb_bfs.cpp`: mxm, select, `LAGr_BreadthFirstSearch` |
+| native | Hygra | CPU | `HyperBFS` | (no s-BFS) |
+| native | NWHypergraph | CPU | (Hygra covers BFS) | `sbfs.exe`: s-line graph, then BFS |
+| native | SYgraph (ours) | GPU | `hyper_bfs` | `s_line --algo sbfs` (not plotted in Fig. 3) |
+
+Gunrock, cuGraph, GAPBS and Ligra have no hypergraph input: the star expansion or the s-line graph is built from the
+incidence in memory by `host_graph.hpp` (OpenMP; the s-line graph in two passes, count then fill, with a dense counter
+per thread) and handed to them (Gunrock and cuGraph upload it). For s = 2 the s-line graph size is counted first on
+the GPU (`s_line --algo count`); a graph above a framework's budget (28 GB for the GPU frameworks, 150 GB for the CPU
+ones) is recorded as `oom` with its projected CSR size without being built, as the drivers would after their own
+count pass.
+
+**Sources.** BFS starts from vertex 0 (as in the first version). s-BFS starts from hyperedge 0, which on all four inputs
+is the smallest id of the largest s = 2 component (`s_line --algo scc` prints it); the old default of `s_line`, the
+hyperedge with the most two-hop work, reaches only itself on some inputs. NWHypergraph renumbers the hyperedges of its
+s-line graph (its "squeeze"); `sbfs.exe` was patched to keep that map and translate the source (and to print the
+reached count, and to accept `-r` in its usage string): `nwhypergraph-sbfs.patch`.
+
+**Time.** Conversion is everything from the incidence in memory (both sides, as every reader builds them) to the
+structure the BFS runs on, upload included: the star expansion or s-line graph and the framework's own graph (and for
+cuGraph the copy through /dev/shm is not counted); for sparse LA the upload of H and H^T (s = 1) plus H^T H and its
+threshold (s = 2); for SYgraph's native code the device hypergraph (its host transpose of the incidence is timed on a
+copy and subtracted). Reading the file is excluded everywhere; so is the CUDA/SYCL context creation. Hygra reads its
+own binary format and has no conversion; NWHypergraph's conversion is its s-line graph construction (its own timers).
+Compute is the BFS: median of 5 runs inside one process (drivers, Hygra, SYgraph native; NWHypergraph prints the mean
+of its 5 trials), or median of 3 processes for single-shot programs (SYgraph graph BFS, cuSPARSE, `s_line_cc`). The
+star expansion of the SYgraph graph BFS is read from `.star.bin`: its conversion is the upload plus the host build time
+measured by `graph_export` on the same input.
+
+**Memory, limits, validation.** As in the first version: peak device memory (`gpu_mem.py`) for GPU runs, peak resident
+set (`host_mem.py`, killed above 160 GB) for CPU runs, 30-minute timeout. Every run that finishes must reach the same
+nodes as the others: s = 1 against `hg_expand`'s host BFS (vertices, or vertices + hyperedges on the star expansion),
+s = 2 against the native GPU run.
+
+`raw.csv` columns: `strategy,framework,device,algorithm,input,run,conversion_ms,compute_ms,peak_mem_mb,status,reached,projected_mb`
+(`algorithm` = `bfs` or `sbfs-s2`). The figure: `fig3_frameworks.py [raw.csv]` -> `../figures/strategies_frameworks.{png,pdf,csv}`.
+
+```sh
+source /opt/intel/oneapi/setvars.sh
+benchmark/sc27/strategies/run_frameworks.sh  # frameworks in ~/frameworks (Gunrock, GAPBS, GraphBLAS/LAGraph, cuGraph venv), ~/ext (Hygra, NWHypergraph)
+# -> benchmark/work/sc27-strategies/results/fw-<date>-<host>/{raw.csv,env.txt,logs/}
+```
+
+Framework versions (`results/v100s-sbfs/env.txt`): Gunrock essentials 845c062 (sm_70, NVIDIA backend), GAPBS
+(master), Ligra/Hygra 8763202, NWHypergraph 7352026 (+ the `sbfs.exe` patch above), SuiteSparse:GraphBLAS 10.5.4 and
+LAGraph 1.2.2 (built from source), cuGraph 26.12 (pip `pylibcugraph-cu12`; Volta is still supported).

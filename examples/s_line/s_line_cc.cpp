@@ -6,7 +6,9 @@
 // hyperedge, an edge when two hyperedges share at least s vertices), then run graph connected components on it.
 // The s-line graph is built on the GPU by two passes of the s-overlap operator (count, then write), copied to the host,
 // turned into a symmetric CSR and loaded back as a graph; the hypergraph is freed before the graph is built.
-// Every step is timed; "Total Host Time" is their sum.
+// Every step is timed; "Total Host Time" is their sum. With --algo bfs it runs graph BFS from --source (a hyperedge,
+// i.e. an s-line graph node) instead of CC: s-BFS on the materialised s-line graph. "Conversion Time" is the s-line
+// graph build, the CSR and the upload, "Compute Time" the graph algorithm.
 #include <algorithm>
 #include <chrono>
 #include <iostream>
@@ -41,6 +43,8 @@ void printComponents(const std::vector<uint32_t>& labels) {
 int main(int argc, char** argv) {
   std::string path;
   uint32_t s = 2;
+  std::string algo = "cc";
+  uint32_t source = 0;
   IncidenceOptions input;
   RuntimeOptions runtime;
   CLI::App app{"s-connected components on the materialised s-line graph (graph CC)"};
@@ -48,6 +52,8 @@ int main(int argc, char** argv) {
   configureIncidenceCLI(app, input);
   configureRuntimeCLI(app, runtime);
   app.add_option("-s", s, "Overlap threshold s")->check(CLI::PositiveNumber);
+  app.add_option("--algo", algo, "cc | bfs")->check(CLI::IsMember({"cc", "bfs"}));
+  app.add_option("--source", source, "bfs only: source hyperedge");
   CLI11_PARSE(app, argc, argv);
   applyRuntimeOptions(runtime);
 
@@ -113,16 +119,35 @@ int main(int argc, char** argv) {
   q.wait();
   double t_upload = since(t2);
 
-  sygraph::algorithms::CC cc{G};
-  cc.init(0);
-  auto t3 = std::chrono::steady_clock::now();
-  cc.run();
-  q.wait();
-  double t_cc = since(t3);
-
-  printComponents(cc.getLabels());
-  std::cout << "s-line build: " << t_build << " ms, CSR: " << t_csr << " ms, upload: " << t_upload << " ms, graph CC: " << t_cc << " ms" << std::endl;
-  std::cout << "Total Host Time: " << t_build + t_csr + t_upload + t_cc << " ms" << std::endl;
+  double t_algo = 0;
+  if (algo == "cc") {
+    sygraph::algorithms::CC cc{G};
+    cc.init(0);
+    auto t3 = std::chrono::steady_clock::now();
+    cc.run();
+    q.wait();
+    t_algo = since(t3);
+    printComponents(cc.getLabels());
+    std::cout << "s-line build: " << t_build << " ms, CSR: " << t_csr << " ms, upload: " << t_upload << " ms, graph CC: " << t_algo << " ms" << std::endl;
+  } else {
+    if (source >= m) {
+      std::cerr << "source " << source << " out of range" << std::endl;
+      return 1;
+    }
+    sygraph::algorithms::BFS bfs{G};
+    bfs.init(source);
+    auto t3 = std::chrono::steady_clock::now();
+    auto details = bfs.run(sygraph::algorithms::bfs_direction::hybrid);
+    q.wait();
+    t_algo = since(t3);
+    auto distances = bfs.getDistances();
+    size_t reached = std::count_if(distances.begin(), distances.end(), [&](auto d) { return d != m + 1; });
+    std::cout << "source hyperedge: " << source << ", levels: " << details.iterations << ", reached hyperedges: " << reached << "/" << m << std::endl;
+    std::cout << "s-line build: " << t_build << " ms, CSR: " << t_csr << " ms, upload: " << t_upload << " ms, graph BFS: " << t_algo << " ms" << std::endl;
+  }
+  std::cout << "Conversion Time: " << t_build + t_csr + t_upload << " ms" << std::endl;
+  std::cout << "Compute Time: " << t_algo << " ms" << std::endl;
+  std::cout << "Total Host Time: " << t_build + t_csr + t_upload + t_algo << " ms" << std::endl;
   printProfilingOutput(runtime);
   clearProfilingOutput();
   return 0;

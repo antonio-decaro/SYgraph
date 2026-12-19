@@ -1,0 +1,20 @@
+Fig. 3 (v2): BFS (s = 1) and s-BFS (s = 2) on OK-C, LJ-G, WEB-T, OK-G, every strategy by several frameworks
+(run_frameworks.sh, 2026-12-19, furore: V100S 32 GB + 2x Xeon Gold 5218, 187 GB). See README.md, "Fig. 3 (v2)".
+- Sources: vertex 0 (s = 1); hyperedge 0 (s = 2), the smallest id of the largest s = 2 component on all four inputs.
+  Every finished run reached the same nodes as the others (s = 1: hg_expand host BFS; s = 2: the native GPU run).
+- s-line graph sizes (s = 2, undirected edges, counted on the GPU): OK-C 973,284,185; LJ-G 349,571,017;
+  WEB-T 36,065,650,874; OK-G 6,452,035,494. Graphs over a framework's budget (GPU-uploaded 28 GB, host 150 GB) are
+  recorded as oom with the projected CSR (projected_mb) without being built: WEB-T for every graph framework, OK-G
+  for Gunrock and cuGraph.
+- Gunrock OK-C s = 2: cudaErrorMemoryAllocation (1.95G directed edges plus its values and BFS buffers), oom.
+- cuSPARSE s = 2: SpGEMM H^T H does not fit on any of the four inputs (as in v100s-scc); GraphBLAS s = 2:
+  GrB_mxm returned GrB_OUT_OF_MEMORY on WEB-T and OK-G, fits OK-C at 128 GB resident.
+- NWHypergraph s = 2: WEB-T killed at the 160 GB host cap (after 29 min), OK-G at the 30 min timeout (106 GB
+  resident). Its compute is the mean of 5 BFS trials (its own table), the others the median.
+- Hygra has no conversion (reads its own binary format); it has no s-BFS. NWHypergraph is not run for s = 1.
+- clique projected_mb: exact size for OK-C, upper bound sum_e |e|(|e|-1) for the others (fixed in raw.csv after the
+  run: the script recorded -1 for the inputs without an exact count; the script is fixed).
+- SYgraph rows (native/sygraph, star/sygraph) come from the working tree on top of 502a1cc (env.txt: -dirty):
+  conversion/compute prints added to the examples, s_line_cc --algo bfs. native/sygraph is not plotted in Fig. 3.
+- SYgraph's device build from host memory is slow (1.8-5.2 s at s = 1, against 0.7-1.8 s for Gunrock including the
+  host build of the expansion), and its host transpose of the incidence (excluded, 0.75 s on DBLP) is serial.

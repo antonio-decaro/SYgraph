@@ -21,6 +21,7 @@
 #include <cusparse.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -249,6 +250,8 @@ int main(int argc, char** argv) {
 
   cusparseHandle_t handle;
   CK(cusparseCreate(&handle));
+  CK(cudaDeviceSynchronize());
+  const auto t_conv = std::chrono::steady_clock::now();
   float* ones;
   CK(cudaMalloc(&ones, std::max(pins, 1) * sizeof(float)));
   {
@@ -264,6 +267,9 @@ int main(int argc, char** argv) {
   CK(cudaMalloc(&y, std::max(m, 1) * sizeof(float)));
   SpMV toEdges(handle, Ht, x, y);  // y = H^T x
   SpMV toVertices(handle, H, y, z); // z = H y
+  CK(cudaDeviceSynchronize());
+  // Conversion: H and H^T to the device, the SpMV descriptors and buffers (the reader builds both CSRs on the host).
+  std::printf("Conversion Time: %.3f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_conv).count());
 
   cudaEvent_t start, stop;
   CK(cudaEventCreate(&start));

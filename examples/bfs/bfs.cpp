@@ -122,7 +122,12 @@ int main(int argc, char** argv) {
   printDeviceInfo(q, "[*] ");
 
   std::cerr << "[*] Building Graph" << std::endl;
+  sycl::free(sycl::malloc_device<char>(1, q), q); // device context created before the conversion is timed
+  q.wait();
+  auto t_conv = std::chrono::steady_clock::now();
   auto G = sygraph::graph::build::fromCSR<graph_location>(q, csr, properties);
+  q.wait();
+  std::cout << "Conversion Time: " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_conv).count() << " ms" << std::endl;
   printGraphInfo(G);
   size_t size = G.getVertexCount();
 

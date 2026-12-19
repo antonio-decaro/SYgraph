@@ -1,0 +1,101 @@
+diff --git a/bench/soverlapbfs.cpp b/bench/soverlapbfs.cpp
+index 1cb9e6e..bfb2221 100644
+--- a/bench/soverlapbfs.cpp
++++ b/bench/soverlapbfs.cpp
+@@ -31,7 +31,7 @@ static constexpr const char USAGE[] =
+     R"(scc.exe: s-overlap breadth-first search benchmark driver.
+   Usage:
+       sbfs.exe (-h | --help)
+-      sbfs.exe [-f FILE...] [--version ID...] [--loader-version ID] [-n NUM] [-a NUM] [-b NUM] [-B NUM] [-s NUM] [--seed NUM] [--relabel NUM] [--direction DIR] [--adjoin] [-dvV] [--log FILE] [--log-header] [THREADS]...
++      sbfs.exe [-f FILE...] [--version ID...] [--loader-version ID] [-n NUM] [-a NUM] [-b NUM] [-B NUM] [-s NUM] [-r NODE] [--seed NUM] [--relabel NUM] [--direction DIR] [--adjoin] [-dvV] [--log FILE] [--log-header] [THREADS]...
+ 
+   Options:
+       -h, --help            show this screen
+@@ -120,8 +120,20 @@ int main(int argc, char* argv[]) {
+             load_sources_from_file(h, args["--sources"].asString());
+         trials = sources.size();
+       } else if (args["-r"]) {
++        // Added for the SC'27 study: -r is a hyperedge id; translate it through the s-line graph's squeeze map.
++        vertex_id_t r = args["-r"].asLong();
++        auto& sq = nw::hypergraph::last_squeeze_map<vertex_id_t>();
++        if (s > 1) {
++          auto it = sq.find(r);
++          if (it == sq.end()) {
++            std::cout << "Reached: 1 source " << r << " (no s-line edge)" << std::endl;
++            return 0;
++          }
++          std::cout << "source hyperedge " << r << " is s-line node " << it->second << std::endl;
++          r = it->second;
++        }
+         sources.resize(trials);
+-        std::fill(sources.begin(), sources.end(), args["-r"].asLong());
++        std::fill(sources.begin(), sources.end(), r);
+       } else {
+         sources = build_random_sources(
+             graph, trials,
+@@ -145,6 +157,7 @@ int main(int argc, char* argv[]) {
+             BFSVerifier(graph, graph, source, parents);
+           }
+ 
++          std::cout << "Reached: " << std::count_if(parents.begin(), parents.end(), [](auto p) { return p != null_vertex_v<vertex_id_t>(); }) << " source " << source << std::endl;
+           times.append(file, id, thread, time, source);
+         }//source
+       }//id
+@@ -188,8 +201,20 @@ int main(int argc, char* argv[]) {
+             load_sources_from_file(hyperedges, args["--sources"].asString());
+         trials = sources.size();
+       } else if (args["-r"]) {
++        // Added for the SC'27 study: -r is a hyperedge id; translate it through the s-line graph's squeeze map.
++        vertex_id_t r = args["-r"].asLong();
++        auto& sq = nw::hypergraph::last_squeeze_map<vertex_id_t>();
++        if (s > 1) {
++          auto it = sq.find(r);
++          if (it == sq.end()) {
++            std::cout << "Reached: 1 source " << r << " (no s-line edge)" << std::endl;
++            return 0;
++          }
++          std::cout << "source hyperedge " << r << " is s-line node " << it->second << std::endl;
++          r = it->second;
++        }
+         sources.resize(trials);
+-        std::fill(sources.begin(), sources.end(), args["-r"].asLong());
++        std::fill(sources.begin(), sources.end(), r);
+       } else {
+         sources = build_random_sources(
+             graph, trials,
+@@ -213,6 +238,7 @@ int main(int argc, char* argv[]) {
+             BFSVerifier(graph, graph, source, parents);
+           }
+ 
++          std::cout << "Reached: " << std::count_if(parents.begin(), parents.end(), [](auto p) { return p != null_vertex_v<vertex_id_t>(); }) << " source " << source << std::endl;
+           times.append(file, id, thread, time, source);
+         }//source
+       }//id
+diff --git a/include/util/slinegraph_helper.hpp b/include/util/slinegraph_helper.hpp
+index c66cf0f..de8033a 100644
+--- a/include/util/slinegraph_helper.hpp
++++ b/include/util/slinegraph_helper.hpp
+@@ -30,6 +30,13 @@ namespace hypergraph {
+ * @returns the edge list of the s-line graph
+ *
+ */
++// Added for the SC'27 study: the id map of the last squeeze (create_edgelist_with_squeeze).
++template<class vertex_id_t>
++inline std::unordered_map<vertex_id_t, vertex_id_t>& last_squeeze_map() {
++  static std::unordered_map<vertex_id_t, vertex_id_t> map;
++  return map;
++}
++
+ template<nw::graph::directedness edge_directedness = nw::graph::directedness::undirected, class vertex_id_t, class... T>
+ auto create_edgelist_without_squeeze(std::vector<std::vector<std::tuple<vertex_id_t, vertex_id_t, T...>>> &two_graphs) {
+     nw::util::life_timer _(__func__);
+@@ -85,7 +92,8 @@ auto create_edgelist_with_squeeze(std::vector<std::vector<std::tuple<vertex_id_t
+       });
+     });
+     result.close_for_push_back();
+-
++    // Added for the SC'27 study: keep the old -> new id map, so that a driver can translate a hyperedge id.
++    last_squeeze_map<vertex_id_t>() = std::move(relabel_map);
+     return result;
+ }
+ /**

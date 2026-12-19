@@ -7,7 +7,11 @@
 // number of nonzeros of C when cuSPARSE got that far, otherwise the upper bound sum_v deg(v)^2, and exits with 3.
 //
 // Build: nvcc -O3 -std=c++17 -arch=sm_70 spla_scc.cu -lcusparse -o spla_scc
-// Usage: spla_scc <hypergraph.hgr|.bin> [-s s] [-c]
+// Usage: spla_scc <hypergraph.hgr|.bin> [-s s] [--bfs source] [-c]
+//
+// With --bfs, s-BFS instead of components: the same C, then a level-synchronous BFS over the hyperedges from the source,
+// following the entries of C with value >= s (off the diagonal). SpGEMM is reported as the conversion time, the BFS
+// as the compute time.
 #include "../../s_overlap/hgr.hpp"
 
 #include <cuda_runtime.h>
@@ -84,6 +88,18 @@ __global__ void unionAbove(const int* rowptr, const int* col, const float* val, 
   }
 }
 
+/// One s-BFS level: every hyperedge on level `cur` labels its unlabelled s-neighbours with cur + 1.
+__global__ void sbfsLevel(const int* rowptr, const int* col, const float* val, int rows, float s, int* level, int cur, unsigned int* count) {
+  for (int r = blockIdx.x * blockDim.x + threadIdx.x; r < rows; r += gridDim.x * blockDim.x) {
+    if (level[r] != cur) { continue; }
+    for (int k = rowptr[r]; k < rowptr[r + 1]; ++k) {
+      const int e = col[k];
+      if (e == r || val[k] < s || level[e] != -1) { continue; }
+      if (atomicCAS(&level[e], -1, cur + 1) == -1) { atomicAdd(count, 1u); }
+    }
+  }
+}
+
 __global__ void initParent(unsigned int* parent, int m) {
   for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < m; i += gridDim.x * blockDim.x) { parent[i] = i; }
 }
@@ -131,6 +147,37 @@ std::vector<unsigned int> hostComponents(const Incidence& h, unsigned int s) {
   return parent;
 }
 
+/// Host reference: s-BFS levels over the pairs with overlap >= s.
+std::vector<int> hostSbfs(const Incidence& h, unsigned int s, unsigned int source) {
+  std::vector<int> level(h.m, -1);
+  std::vector<unsigned int> mark(h.m, UINT32_MAX), cnt(h.m, 0), touched, queue{source};
+  level[source] = 0;
+  for (size_t head = 0; head < queue.size(); ++head) {
+    const unsigned int f = queue[head];
+    touched.clear();
+    for (auto p = h.eptr[f]; p < h.eptr[f + 1]; ++p) {
+      auto v = h.eidx[p];
+      for (auto q = h.vptr[v]; q < h.vptr[v + 1]; ++q) {
+        auto e = h.vidx[q];
+        if (e == f) { continue; }
+        if (mark[e] != f) {
+          mark[e] = f;
+          cnt[e] = 0;
+          touched.push_back(e);
+        }
+        ++cnt[e];
+      }
+    }
+    for (auto e : touched) {
+      if (cnt[e] >= s && level[e] == -1) {
+        level[e] = level[f] + 1;
+        queue.push_back(e);
+      }
+    }
+  }
+  return level;
+}
+
 void printComponents(const std::vector<unsigned int>& labels) {
   std::vector<unsigned int> sorted = labels;
   std::sort(sorted.begin(), sorted.end());
@@ -149,15 +196,18 @@ void printComponents(const std::vector<unsigned int>& labels) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: %s <hypergraph.hgr|.bin> [-s s] [-c]\n", argv[0]);
+    std::fprintf(stderr, "usage: %s <hypergraph.hgr|.bin> [-s s] [--bfs source] [-c]\n", argv[0]);
     return 1;
   }
   unsigned int s = 2;
   bool check = false;
+  long long bfs_source = -1;
   for (int i = 2; i < argc; ++i) {
     std::string a = argv[i];
     if (a == "-s" && i + 1 < argc) {
       s = std::stoul(argv[++i]);
+    } else if (a == "--bfs" && i + 1 < argc) {
+      bfs_source = std::stoll(argv[++i]);
     } else if (a == "-c") {
       check = true;
     } else {
@@ -227,6 +277,41 @@ int main(int argc, char** argv) {
        static_cast<double>(cnnz));
   CK(cudaDeviceSynchronize());
   double t_spgemm = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+  if (bfs_source >= 0) {
+    if (bfs_source >= m) {
+      std::fprintf(stderr, "source %lld out of range\n", bfs_source);
+      return 1;
+    }
+    int* level = alloc<int>(m, "level", static_cast<double>(cnnz));
+    unsigned int* count = alloc<unsigned int>(1, "count", static_cast<double>(cnnz));
+    CK(cudaDeviceSynchronize());
+    auto tb = std::chrono::steady_clock::now();
+    CK(cudaMemset(level, 0xff, m * sizeof(int)));
+    const int zero = 0;
+    CK(cudaMemcpy(level + bfs_source, &zero, sizeof(int), cudaMemcpyHostToDevice));
+    int levels = 0;
+    size_t reached = 1;
+    for (unsigned int added = 1; added > 0; ++levels) {
+      CK(cudaMemset(count, 0, sizeof(unsigned int)));
+      sbfsLevel<<<4096, 256>>>(dC_p, dC_i, dC_v, m, static_cast<float>(s), level, levels, count);
+      CK(cudaMemcpy(&added, count, sizeof(unsigned int), cudaMemcpyDeviceToHost));
+      reached += added;
+    }
+    CK(cudaGetLastError());
+    double t_bfs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tb).count();
+    std::printf("source hyperedge: %lld, levels: %d, reached hyperedges: %zu/%d\n", bfs_source, levels, reached, m);
+    bool ok = true;
+    if (check) {
+      std::vector<int> lv(m);
+      CK(cudaMemcpy(lv.data(), level, m * sizeof(int), cudaMemcpyDeviceToHost));
+      ok = hostSbfs(h, s, static_cast<unsigned int>(bfs_source)) == lv;
+      std::printf("Validation: [%s]\n", ok ? "OK" : "FAILED");
+    }
+    std::printf("Conversion Time: %.3f ms\nCompute Time: %.3f ms\n", t_spgemm, t_bfs);
+    std::printf("Algorithm Time: %.3f ms\n", t_spgemm + t_bfs);
+    return ok ? 0 : 1;
+  }
 
   auto t1 = std::chrono::steady_clock::now();
   initParent<<<1024, 256>>>(parent, m);

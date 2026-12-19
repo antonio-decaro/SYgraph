@@ -98,7 +98,21 @@ int main(int argc, char** argv) {
   std::cerr << "[*] Reading " << path << std::endl;
   sygraph::graph::HypergraphProperties properties;
   auto incidence = readIncidence<float, uint, uint>(path, input, &properties);
+  sycl::free(sycl::malloc_device<char>(1, q), q); // device context created before the conversion is timed
+  q.wait();
+  // The host transpose of H (built inside fromIncidence) is excluded from the conversion, as the other strategies'
+  // readers build both sides of the incidence before they are timed: it is timed on a copy and subtracted.
+  double t_transpose = 0;
+  {
+    auto t_tr = std::chrono::steady_clock::now();
+    auto tr = incidence.pins.invert(incidence.n_hyperedges);
+    t_transpose = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_tr).count();
+  }
+  auto t_conv = std::chrono::steady_clock::now();
   auto H = sygraph::graph::build::fromIncidence<sygraph::memory::space::device>(q, std::move(incidence), properties);
+  q.wait();
+  std::cout << "Host transpose: " << t_transpose << " ms" << std::endl;
+  std::cout << "Conversion Time: " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_conv).count() - t_transpose << " ms" << std::endl;
   std::cerr << "[*] " << H.getVertexCount() << " vertices, " << H.getHyperedgeCount() << " hyperedges, " << H.getPinCount() << " pins"
             << std::endl;
 

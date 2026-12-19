@@ -86,7 +86,21 @@ int main(int argc, char** argv) {
   std::cerr << "[*] Reading " << path << std::endl;
   sygraph::graph::HypergraphProperties properties;
   auto incidence = readIncidence<float, uint, uint>(path, input, &properties);
+  sycl::free(sycl::malloc_device<char>(1, q), q); // device context created before the conversion is timed
+  q.wait();
+  // The host transpose of H (built inside fromIncidence) is excluded from the conversion, as the other strategies'
+  // readers build both sides of the incidence before they are timed: it is timed on a copy and subtracted.
+  double t_transpose = 0;
+  {
+    auto t_tr = std::chrono::steady_clock::now();
+    auto tr = incidence.pins.invert(incidence.n_hyperedges);
+    t_transpose = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_tr).count();
+  }
+  auto t_conv = std::chrono::steady_clock::now();
   auto H = sygraph::graph::build::fromIncidence<sygraph::memory::space::device>(q, std::move(incidence), properties);
+  q.wait();
+  std::cout << "Host transpose: " << t_transpose << " ms" << std::endl;
+  std::cout << "Conversion Time: " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_conv).count() - t_transpose << " ms" << std::endl;
   const size_t m = H.getHyperedgeCount();
   std::cerr << "[*] " << H.getVertexCount() << " vertices, " << m << " hyperedges, " << H.getPinCount() << " pins, s = " << s << std::endl;
 
@@ -146,7 +160,8 @@ int main(int argc, char** argv) {
       std::sort(sorted.begin(), sorted.end());
       result = std::unique(sorted.begin(), sorted.end()) - sorted.begin();
       if (last) {
-        size_t nontrivial = 0;
+        size_t nontrivial = 0, largest = 0;
+        uint32_t largest_root = 0, largest_min = 0;
         {
           std::vector<uint32_t> all = labels;
           std::sort(all.begin(), all.end());
@@ -154,10 +169,17 @@ int main(int argc, char** argv) {
             size_t j = i;
             while (j < all.size() && all[j] == all[i]) { ++j; }
             nontrivial += j - i > 1;
+            if (j - i > largest) {
+              largest = j - i;
+              largest_root = all[i];
+            }
             i = j;
           }
+          // The smallest hyperedge id of the largest component (the s-BFS source of the Fig. 3 study).
+          largest_min = static_cast<uint32_t>(std::find(labels.begin(), labels.end(), largest_root) - labels.begin());
         }
         std::cout << "s-components: " << result << ", non-trivial: " << nontrivial << std::endl;
+        std::cout << "largest s-component: " << largest << " hyperedges, smallest id " << largest_min << std::endl;
         if (check) {
           std::vector<uint32_t> parent(m);
           for (uint32_t i = 0; i < m; ++i) { parent[i] = i; }
